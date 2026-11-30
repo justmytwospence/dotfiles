@@ -373,6 +373,38 @@ os.replace(temporary, path)
 print("retired: plan-to-Obsidian auto-save command")
 PY
 
+# 2026-11-30: retire only the seeded personal Google scout defaults.
+python3 -B - "$HOME/.pi/agent/pi-plan-mode.json" <<'PY' || return 1
+import json, os, stat, sys, tempfile
+path = sys.argv[1]
+try:
+    with open(path) as handle:
+        data = json.load(handle)
+except FileNotFoundError:
+    sys.exit(0)
+mapping = data.get("scoutModelMap") if isinstance(data, dict) else None
+if not isinstance(mapping, dict):
+    sys.exit(0)
+value = "google/antigravity-gemini-4-hydrogen:medium"
+changed = False
+for model in ("google/antigravity-gemini-4-carbon", "google/antigravity-gemini-4-neon"):
+    if mapping.get(model) == value:
+        del mapping[model]
+        changed = True
+if changed:
+    fd, temporary = tempfile.mkstemp(prefix=".plan-mode-", dir=os.path.dirname(path))
+    try:
+        os.fchmod(fd, stat.S_IMODE(os.stat(path).st_mode))
+        with os.fdopen(fd, "w") as handle:
+            json.dump(data, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    print("retired: personal Google scout defaults")
+PY
+
 # 2026-10-30: obsolete plan-mode implementation defaults. Live settings win the
 # seed_defaults merge, so remove only these exact old strings, not user choices
 # (including empty/new list overrides). Keep the map itself and unrelated settings.

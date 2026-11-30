@@ -5,7 +5,7 @@ description: "Use the configured native System 1 waterfall (Jev and OpenAI Decis
 
 # System 1 judgments
 
-The native System 1 waterfall reads text or JSON and answers typed questions with probabilities, not prose. `/system1` configures its order; our order is Jev then OpenAI Decisions. `~/.pi/agent/system1.json` holds the authoritative `waterfall` array, shared by sessions using that agent directory (`PI_CODING_AGENT_DIR` overrides the directory). A legacy `backend` selects a singleton; when written alongside a waterfall it is only a first-rung compatibility mirror. Missing settings default to Jev only; invalid settings fail without inventing an order. The legacy skill name remains `jev-judgments`.
+The native System 1 waterfall reads text or JSON and answers typed questions with probabilities, not prose. `/system1` configures its order; our order is OpenAI Decisions then Jev. `~/.pi/agent/system1.json` holds the authoritative `waterfall` array, shared by sessions using that agent directory (`PI_CODING_AGENT_DIR` overrides the directory). A legacy `backend` selects a singleton; when written alongside a waterfall it is only a first-rung compatibility mirror. Missing settings default to Jev only; invalid settings fail without inventing an order. The legacy skill name remains `jev-judgments`.
 
 Operational failures notify the user and advance only within that order. Valid negative/uncertain judgments and safety refusals do not shop providers. Account/credential/model failures cool down for five minutes; rate-limit/transport failures for 30 seconds. Notices are deduplicated. `/system1 status` distinguishes configured order from the last actual provider; `/system1 retry` clears this process's cooldowns without probing a model.
 

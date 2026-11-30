@@ -125,6 +125,21 @@ class PiFamilies(unittest.TestCase):
         self.assertIn("../local", merged["packages"])
         self.assertNotIn("_enabledModelFamilies", merged)
 
+    def test_retired_google_entries_and_advancing_openai_models(self):
+        old = ["google/antigravity-gemini-4-" + name for name in ("carbon", "hydrogen", "neon")]
+        current = {"enabledModels": old + ["openai/gpt-7-sol"],
+                   "packages": ["npm:@cortexkit/pi-antigravity-auth@3.1.12", "../local"],
+                   "unrelated": {"keep": True}}
+        registry = {"openai": [{"id": "gpt-6.10-astra"}, {"id": "gpt-6.9-sol"}]}
+        out = a.merge_pi_settings(current, self.managed, registry=registry)
+        self.assertFalse(set(old) & set(out["enabledModels"]))
+        self.assertNotIn("npm:@cortexkit/pi-antigravity-auth@3.1.12", out["packages"])
+        self.assertIn("../local", out["packages"])
+        self.assertEqual(out["unrelated"], {"keep": True})
+        self.assertIn("openai/gpt-6.10-astra", out["enabledModels"])
+        self.assertIn("openai/gpt-7-sol", out["enabledModels"])
+        self.assertEqual(a.merge_pi_settings(copy.deepcopy(out), self.managed, registry=registry), out)
+
     def test_floor_and_ambiguity(self):
         out, _ = self.resolve(["openai/gpt-7-sol"], {"openai": [{"id": "gpt-6.9-sol"}]})
         self.assertIn("openai/gpt-7-sol", out)
@@ -220,6 +235,13 @@ class PiConfigFiles(unittest.TestCase):
         for source in ("npm:@gotgenes/pi-anthropic-auth", "npm:pi-web-access"):
             self.assertIn(source, sources)
         self.assertIn("**/*.managed.json", (ROOT / ".chezmoiignore").read_text())
+
+    def test_plan_defaults_do_not_seed_google_scouts(self):
+        config = json.loads((AGENT / "pi-plan-mode.managed.json").read_text())
+        scouts = config["scoutModelMap"]
+        self.assertNotIn("google/antigravity-gemini-4-carbon", scouts)
+        self.assertNotIn("google/antigravity-gemini-4-neon", scouts)
+        self.assertIn("openai/gpt-6-astra", scouts)
 
     def test_plan_defaults_do_not_seed_implementation_models(self):
         config = json.loads((AGENT / "pi-plan-mode.managed.json").read_text())

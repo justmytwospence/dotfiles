@@ -1061,6 +1061,53 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
                 self.configure(host)
                 self.assertEqual(loop in self.converge(), expected)
 
+    def retire_google_scouts(self, script):
+        start = script.index("# 2026-11-30: retire only the seeded personal Google scout defaults.")
+        end = script.index("\nPY\n", start) + len("\nPY\n")
+        return self.run_script("f() {\n" + script[start:end] + "}\nf")
+
+    def test_google_scout_retirement_on_every_host(self):
+        path = self.home / ".pi/agent/pi-plan-mode.json"
+        path.parent.mkdir(parents=True)
+        carbon = "google/antigravity-gemini-4-carbon"
+        neon = "google/antigravity-gemini-4-neon"
+        value = "google/antigravity-gemini-4-hydrogen:medium"
+        for host in self.HOSTS:
+            self.configure(host)
+            script = self.converge()
+            with self.subTest(host=host):
+                path.unlink(missing_ok=True)
+                result = self.retire_google_scouts(script)
+                self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+                self.assertFalse(path.exists())
+                for mapping, expected in (({carbon: value, neon: value, "other": value}, {"other": value}),
+                                          ({carbon: "custom", neon: value}, {carbon: "custom"}),
+                                          ({carbon: value, neon: [value]}, {neon: [value]})):
+                    path.write_text(json.dumps({"scoutModelMap": mapping, "other": {"keep": True}}))
+                    path.chmod(0o600)
+                    result = self.retire_google_scouts(script)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "retired: personal Google scout defaults\n")
+                    self.assertEqual(json.loads(path.read_text()), {"scoutModelMap": expected, "other": {"keep": True}})
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                    once = path.read_bytes()
+                    result = self.retire_google_scouts(script)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+                    self.assertEqual(path.read_bytes(), once)
+                for data in ({}, [], None, 7, {"scoutModelMap": None}, {"scoutModelMap": []},
+                             {"scoutModelMap": {carbon: "custom", neon: None}}):
+                    original = json.dumps(data) + "  \n"
+                    path.write_text(original)
+                    result = self.retire_google_scouts(script)
+                    self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+                    self.assertEqual(path.read_text(), original)
+                for original in ("", "{not json"):
+                    path.write_text(original)
+                    result = self.retire_google_scouts(script)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(path.read_text(), original)
+
     def retire_plan_obsidian(self):
         script = self.converge()
         marker = "# 2026-11-09: retire plan-to-Obsidian auto-save"
