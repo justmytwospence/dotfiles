@@ -20,9 +20,10 @@ npx skills add marimo-team/marimo-pair -s marimo-pair -a codex claude-code -y
 
 ## Change notebooks only through marimo-pair
 
-Every change to a notebook goes through marimo-pair's `execute-code` script and
+Every change to a notebook goes through marimo-pair's live-session workflow and
 `marimo._code_mode` (`cm`): creating, editing, moving, running, and deleting cells, adding
-packages, setting UI values. No exceptions, including:
+packages, setting UI values. When pi-marimo tools are available, use them for the selected
+session instead of starting a separate `execute-code` script. No exceptions, including:
 
 - No `Edit`, `Write`, `NotebookEdit`, or any equivalent on the notebook `.py` file.
 - No shell workarounds that amount to the same thing: `sed`, `perl`, heredocs, `python -c` or
@@ -31,15 +32,24 @@ packages, setting UI values. No exceptions, including:
 - Not when no session is running. Then start or find one as marimo-pair describes and make the
   change through it. Never treat "no live kernel" as permission to edit the file.
 
-Reading the file from disk is fine, though `ctx.cells[...].code` is the current truth. If
-marimo-pair cannot do something, say so and ask; do not fall back to editing the file.
+Reading the file from disk is fine, though `ctx.cells[...].code` is the current truth. Reuse
+the existing exact notebook and session; do not start or commandeer a browser. A pi-marimo
+headless session is valid when no browser is open. Do not silently switch kernels or retry an
+unconfirmed write. If the live-session tools cannot do something, say so and ask; do not fall
+back to editing the file.
+
+In a lazy notebook, inspect the dependency graph and cell statuses. Identify and run only the
+needed cheap dependencies, then the edited views, checking each wave's statuses and rendered
+results. Report blocked or expensive branches instead of launching expensive recomputation or
+running the entire notebook. A delivered source edit is not proof that its output ran or that a
+browser rendered it.
 
 ## Long runs and servers
 
-- A marimo-pair `execute-code` call returns only when the cells it ran have finished. For a run that takes more than a minute or so, start the same call as a pi-bg job (`bg_run`, `kind: "job"`) and `bg_wait` on it, rather than a plain bash call that may time out.
-- While that run is going the kernel is busy: any other `execute-code` call to the same notebook, even a `print`, waits behind it and looks hung. Wait for the run instead, or read the notebook state pi-marimo adds to the prompt.
+- When pi-marimo tools are available, use them for the selected session. Otherwise, a marimo-pair `execute-code` call returns only when the cells it ran have finished. For a run that takes more than a minute or so, start the same call as a pi-bg job (`bg_run`, `kind: "job"`) and `bg_wait` on it, rather than a plain bash call that may time out.
+- While that run is going the kernel is busy: another action on the same notebook, even a `print`, may wait behind it and look hung. Wait for the run instead, or read the notebook state pi-marimo adds to the prompt.
 - Stopping the job (`bg_kill`) stops only the client. The cells keep running until they finish or are interrupted from the notebook.
-- Start a marimo server as a pi-bg service with `--no-token` and without `--headless` (marimo-pair needs the notebook open in a browser), and `keep: true` when it is the server the user works in, so it outlives the pi session. pi-bg names it after the notebook and knows it is up from its URL line; no `ready` is needed.
+- If a server is needed, start it as a pi-bg service with `--no-token` and `keep: true` when it is the server the user works in, so it outlives the pi session. pi-bg names it after the notebook and knows it is up from its URL line; no `ready` is needed. With pi-marimo, a headless session needs no browser; otherwise follow marimo-pair's session setup.
 - With pi-marimo installed, `bg_wait` on that server's id waits for whatever cells are running in its notebook, however they were started (the browser included).
 
 ## Deliver one piece at a time
@@ -60,7 +70,7 @@ analysis step, or follow-up changes. This applies most to visual output, but to 
 
 ## Look at visual output
 
-marimo-pair's `execute-code` returns only text, so a chart is not checked until you have seen it as an image. After a change that affects a figure, save it to a PNG from the scratchpad and open it with `read`. Pi shows the image inline, so the user sees what you saw.
+Text returned by live-session tools alone does not check a chart; it is not checked until you have seen it as an image. After a change that affects a figure, save it to a PNG from the scratchpad and open it with `read`. Pi shows the image inline, so the user sees what you saw.
 
 Never open, screenshot or drive a marimo notebook or MarimoHub through `telebrowser`, `terminal-browser`, `chrome_live` or any other browser automation; Spencer opens notebooks himself. When the kernel is remote (a MarimoHub sandbox, whose `/tmp` the host cannot `read`), check a chart by rendering the same cell code locally against the same data (for example the host's read-only DuckDB snapshot) and reading that PNG.
 
