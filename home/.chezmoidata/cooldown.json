@@ -3,7 +3,7 @@
   "cooldownExempt": {
     "npm": [
       "@earendil-works/*",
-      "@spencerboucher/switchyard"
+      "@spencerboucher/pifi"
     ],
     "uv": [
       "agent-plugins",

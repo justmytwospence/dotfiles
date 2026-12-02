@@ -22,7 +22,7 @@
       "hosts": ["mac-pro", "mac-air", "nuc"]
     },
     {
-      "_comment": "Macs only: the NUC's Switchyard host agents run Pi in worktrees herdr cannot see, so it could not tell whether anything works there.",
+      "_comment": "Macs only: the NUC's PiFi host agents run Pi in worktrees herdr cannot see, so it could not tell whether anything works there.",
       "spec": "justmytwospence/herdr-plugins/worktree-reaper",
       "ref": "58532419a9b660c8ffe62021f9503b253f6b831f",
       "hosts": ["mac-pro", "mac-air"]
