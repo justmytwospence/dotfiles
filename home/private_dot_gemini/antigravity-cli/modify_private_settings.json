@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+# ~/.gemini/antigravity-cli/settings.json: sparse-persistence merge for Antigravity CLI.
+# Managed non-default keys win; _unset enforces defaults without triggering agy's startup
+# stripping; permissions union-merge so TUI Always-Allow approvals stay; model, trustedWorkspaces,
+# gcp and other runtime keys stay. Merge rules: lib/agent_settings.py.
+import os, sys
+sys.dont_write_bytecode = True  # no __pycache__ in the source tree
+os.environ["CHEZMOI_SOURCE_DIR"] = os.environ.get("CHEZMOI_SOURCE_DIR") or os.popen("chezmoi source-path").read().strip()
+sys.path.insert(0, os.path.join(os.environ["CHEZMOI_SOURCE_DIR"], "lib"))
+import agent_settings as a  # noqa: E402
+
+a.run_json("private_dot_gemini/antigravity-cli/settings.managed.json", a.merge_agy_settings)

@@ -180,6 +180,48 @@ class Summary(unittest.TestCase):
                     self.assertNotIn("no upstream", plain)
                     self.assertIn("session +3", plain)
 
+    def test_agy_statusline_renders_git_vim_mode_and_quotas_across_widths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            repo, bindir = temp / "repo", temp / "bin"
+            repo.mkdir()
+            bindir.mkdir()
+            shutil.copyfile(SOURCE, bindir / "git-status-line")
+            (bindir / "git-status-line").chmod(0o755)
+            subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
+            (repo / "new").write_text("new")
+            payload = {
+                "cwd": str(repo),
+                "workspace": {"current_dir": str(repo), "project_dir": str(repo)},
+                "model": {"display_name": "Gemini 4 Neon (High)", "effort": "high"},
+                "context_window": {"used_percentage": 24.6},
+                "cycle_mode": "plan",
+                "vim": {"mode": "INSERT"},
+                "quota": {
+                    "gemini-weekly": {"remaining_fraction": 0.82, "reset_in_seconds": 345600},
+                },
+                "subagents": [{"name": "research", "status": "running"}],
+                "task_count": 1,
+                "cost": {"total_usd": 0.42},
+                "terminal_width": 200,
+            }
+            env = dict(os.environ, PATH=str(bindir) + ":" + os.environ["PATH"])
+            script = SOURCE.parents[2] / "private_dot_gemini/antigravity-cli/executable_statusline.sh"
+            for width in (200, 120, 80, 40):
+                env["AGY_STATUSLINE_COLS"] = str(width)
+                result = subprocess.run(["bash", str(script)], input=json.dumps(payload),
+                                        text=True, capture_output=True, env=env, check=True, timeout=10)
+                plain = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+                self.assertIn("-- INSERT --", plain)
+                self.assertIn("24%", plain)
+                if width == 200:
+                    self.assertIn("Gemini 4 Neon (High)", plain)
+                    self.assertIn("[plan]", plain)
+                    self.assertIn("main *", plain)
+                    self.assertIn("sub:1 bg:1", plain)
+                    self.assertIn("$0.42", plain)
+                    self.assertIn("18% 4d", plain)
+
     def test_real_unborn_staged_modified_untracked_ignored(self):
         with tempfile.TemporaryDirectory() as temp:
             def git(*args):

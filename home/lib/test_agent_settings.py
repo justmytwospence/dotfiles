@@ -354,6 +354,155 @@ class RetiredMcp(unittest.TestCase):
         self.assertNotIn("chrome-devtools", out)
         self.assertIn("[mcp_servers.mine]", out)
 
+    def test_agy_drops_a_retired_server_and_keeps_user_servers(self):
+        live = {"mcpServers": {"chrome-devtools": {"command": "npx"}, "mine": {"command": "x"}}}
+        merged = a.merge_agy_mcp(live, {})
+        self.assertEqual(set(merged["mcpServers"]), {"mine"})
+
+
+class AgyConfig(unittest.TestCase):
+    def test_agy_settings_sparse_merge_unset_and_permissions_union(self):
+        managed = json.loads((ROOT / "private_dot_gemini/antigravity-cli/settings.managed.json").read_text())
+        live = {
+            "model": "Gemini 4 Neon (High)",
+            "trustedWorkspaces": ["/Users/example/Projects/dotfiles"],
+            "colorScheme": "tokyo night",
+            "useG1Credits": True,
+            "allowNonWorkspaceAccess": True,
+            "altScreenMode": "default",
+            "statusLine": {"command": "~/.gemini/antigravity-cli/statusline.sh", "padding": 1},
+            "permissions": {
+                "allow": ["command(git status)", "command(cargo test)"],
+                "ask": ["command(custom-ask)"],
+                "deny": ["write_file(/etc/passwd)"],
+            },
+        }
+        out = a.merge_agy_settings(live, managed)
+        # Runtime keys survive.
+        self.assertEqual(out["model"], "Gemini 4 Neon (High)")
+        self.assertEqual(out["trustedWorkspaces"], ["/Users/example/Projects/dotfiles"])
+        # _unset removes drifted default keys and never leaks _ keys.
+        for key in ("colorScheme", "useG1Credits", "allowNonWorkspaceAccess", "copyOnSelect", "_unset", "_comment"):
+            self.assertNotIn(key, out)
+        # Managed non-default keys win.
+        self.assertEqual(out["altScreenMode"], "always")
+        self.assertIs(out["enableTerminalSandbox"], True)
+        self.assertEqual(out["editorMode"], "vim")
+        self.assertIs(out["vimInsertFirst"], True)
+        self.assertIs(out["notifications"], True)
+        self.assertIs(out["showTips"], False)
+        self.assertIs(out["showFeedbackSurvey"], False)
+        # statusLine preserves agy-normalized object when command matches and enabled != False.
+        self.assertEqual(out["statusLine"], {"command": "~/.gemini/antigravity-cli/statusline.sh", "padding": 1})
+        # permissions union-merge without duplicates, preserving interactive TUI approvals.
+        self.assertIn("command(cargo test)", out["permissions"]["allow"])
+        self.assertEqual(out["permissions"]["allow"].count("command(git status)"), 1)
+        self.assertIn("command(custom-ask)", out["permissions"]["ask"])
+        self.assertIn("command(slackcli messages send)", out["permissions"]["ask"])
+        self.assertEqual(out["permissions"]["deny"], ["write_file(/etc/passwd)"])
+        # Idempotent.
+        self.assertEqual(a.merge_agy_settings(copy.deepcopy(out), managed), out)
+        # Absent live file bootstraps cleanly with statusLine set.
+        fresh = a.merge_agy_settings({}, managed)
+        self.assertEqual(fresh["statusLine"], managed["statusLine"])
+        self.assertEqual(a.merge_agy_settings(copy.deepcopy(fresh), managed), fresh)
+
+    def test_agy_hooks_fold_herdr_installer_and_preserve_custom(self):
+        managed = json.loads((ROOT / "private_dot_gemini/config/hooks.managed.json").read_text())
+        live = {
+            "herdr": {
+                "PreInvocation": [
+                    {
+                        "command": "bash '/Users/example/.gemini/config/hooks/herdr-agent-state.sh' session",
+                        "timeout": 10,
+                        "type": "command",
+                    }
+                ]
+            },
+            "custom-lint": {
+                "PreToolUse": [
+                    {
+                        "matcher": "run_command",
+                        "hooks": [
+                            {"type": "command", "command": "./lint.sh"},
+                            {"type": "command", "command": "$HOME/.claude/hooks/save-plan-to-obsidian.sh"},
+                        ],
+                    }
+                ]
+            },
+        }
+        out = a.merge_agy_hooks(live, managed)
+        self.assertEqual(len(out["herdr"]["PreInvocation"]), 1)
+        self.assertIn("$HOME/.gemini/config/hooks/herdr-agent-state.sh",
+                      out["herdr"]["PreInvocation"][0]["command"])
+        self.assertEqual(out["custom-lint"]["PreToolUse"][0]["hooks"],
+                         [{"type": "command", "command": "./lint.sh"}])
+        self.assertEqual(a.merge_agy_hooks(copy.deepcopy(out), managed), out)
+
+    def test_agy_mcp_host_gating_oauth_and_live_tweaks(self):
+        with mock.patch.dict(os.environ, {"CHEZMOI_SOURCE_DIR": str(ROOT)}):
+            mac_servers = a.mcp_servers(host="mac-pro")
+            nuc_servers = a.mcp_servers(host="nuc")
+        live = {
+            "mcpServers": {
+                "cloudflare": {
+                    "serverUrl": "https://mcp.cloudflare.com/mcp",
+                    "disabled": True,
+                    "timeoutSeconds": 600,
+                },
+                "telebrowser": {"command": "telebrowser", "args": ["mcp"]},
+                "custom-local": {"command": "my-mcp", "args": []},
+            }
+        }
+        mac_out = a.merge_agy_mcp(live, mac_servers)
+        # Wrong-host and project-scoped servers omitted globally.
+        self.assertNotIn("telebrowser", mac_out["mcpServers"])
+        self.assertNotIn("vercel", mac_out["mcpServers"])
+        self.assertNotIn("mobile", mac_out["mcpServers"])
+        # User-added server and per-server tweaks (disabled, timeoutSeconds) survive.
+        self.assertIn("custom-local", mac_out["mcpServers"])
+        self.assertIs(mac_out["mcpServers"]["cloudflare"]["disabled"], True)
+        self.assertEqual(mac_out["mcpServers"]["cloudflare"]["timeoutSeconds"], 600)
+        # Authelia servers carry oauth.clientId without callbackPort or scope.
+        self.assertEqual(mac_out["mcpServers"]["obsidian"], {
+            "serverUrl": "https://obsidian.mcp.spencerboucher.com/mcp",
+            "oauth": {"clientId": "obsidian-mcp"},
+        })
+        self.assertEqual(a.merge_agy_mcp(copy.deepcopy(mac_out), mac_servers), mac_out)
+        # On NUC, telebrowser is present.
+        nuc_out = a.merge_agy_mcp({}, nuc_servers)
+        self.assertEqual(nuc_out["mcpServers"]["telebrowser"], {"command": "telebrowser", "args": ["mcp"]})
+
+    def test_enable_project_servers_writes_agy_workspace_mcp_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            projects = Path(tmp) / "Projects"
+            repo = projects / "demo"
+            repo.mkdir(parents=True)
+            subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
+            (repo / ".vercel").mkdir()
+            with mock.patch.dict(os.environ, {"CHEZMOI_SOURCE_DIR": str(ROOT), "CHEZMOI_HOST": "mac-pro"}), \
+                 mock.patch.object(a, "PROJECTS", str(projects)):
+                a.enable_project_servers()
+            agy_mcp = json.loads((repo / ".agents/mcp_config.json").read_text())
+            self.assertEqual(agy_mcp["mcpServers"]["vercel"], {"serverUrl": "https://mcp.vercel.com"})
+            exclude = (repo / ".git/info/exclude").read_text().splitlines()
+            self.assertIn("/.agents/mcp_config.json", exclude)
+
+    def test_agy_slack_ask_rules_cover_all_claude_slack_write_guards(self):
+        claude = json.loads((ROOT / "private_dot_claude/settings.managed.json").read_text())
+        agy = json.loads((ROOT / "private_dot_gemini/antigravity-cli/settings.managed.json").read_text())
+        claude_slack = sorted(
+            r.removeprefix("Bash(*slackcli*").removesuffix("*)").strip()
+            for r in claude["permissions"]["ask"] if "slackcli" in r
+        )
+        agy_slack = sorted(
+            r.removeprefix("command(slackcli ").removesuffix(")").strip()
+            for r in agy["permissions"]["ask"] if "slackcli" in r
+        )
+        self.assertEqual(agy_slack, claude_slack)
+        self.assertEqual((ROOT / "private_dot_gemini/config/symlink_AGENTS.md").read_text().strip(),
+                         "../../.agents/AGENTS.md")
+
 
 if __name__ == "__main__":
     unittest.main()

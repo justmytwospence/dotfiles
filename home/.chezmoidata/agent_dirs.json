@@ -10,7 +10,7 @@
     ],
     "derived": {
       "paths": [
-        "~/.config", "~/.local/bin", "~/.agents", "~/.pi/agent", "~/.claude", "~/.codex", "~/.zsh", "~/.tmux",
+        "~/.config", "~/.local/bin", "~/.agents", "~/.pi/agent", "~/.claude", "~/.codex", "~/.gemini/config", "~/.zsh", "~/.tmux",
         "~/.vim", "~/.emacs.d", "~/Library/LaunchAgents"
       ],
       "hint": "If chezmoi manages this file, edit its source in ~/Projects/dotfiles instead (`chezmoi source-path <file>` names it), then deploy it with `chezmoi apply <file>`. If it is not managed, ask the user."

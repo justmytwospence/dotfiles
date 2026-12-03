@@ -1,0 +1,11 @@
+{
+  "herdr": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "if [ -f \"$HOME/.gemini/config/hooks/herdr-agent-state.sh\" ]; then bash \"$HOME/.gemini/config/hooks/herdr-agent-state.sh\" session; else printf '{}\\n'; fi",
+        "timeout": 10
+      }
+    ]
+  }
+}

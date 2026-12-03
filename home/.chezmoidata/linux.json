@@ -128,6 +128,11 @@
           "bin": "muse",
           "cmd": "curl -fsSL https://dev.meta.ai/install.sh | bash",
           "_comment": "Meta Muse Code CLI; pi reaches the Muse Code subscription through it (pi-muse-bridge). Updates itself."
+        },
+        {
+          "bin": "agy",
+          "cmd": "curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --skip-path --skip-aliases",
+          "_comment": "Google Antigravity CLI (agy). Updates itself via `agy update`; --skip-path/--skip-aliases keeps shell rc files under chezmoi."
         }
       ],
       "agentbox-box": []

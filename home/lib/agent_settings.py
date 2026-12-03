@@ -128,6 +128,113 @@ def merge_agent_settings(live, managed):
     return deep_merge(live, managed, replace=REPLACE)
 
 
+_AGY_FLAT_HOOK_EVENTS = ("SessionStart", "PreInvocation", "PostInvocation", "Stop")
+_AGY_GROUPED_HOOK_EVENTS = ("PreToolUse", "PostToolUse")
+
+
+def _filter_agy_handlers(handlers, commands, scripts):
+    keep = []
+    for hook in handlers:
+        if not isinstance(hook, dict):
+            continue
+        command = hook.get("command", "")
+        if any(word in command for word in DENY):
+            continue
+        if _normal(command) in commands or _scripts(command) & scripts:
+            continue
+        commands.add(_normal(command))
+        keep.append(hook)
+    return keep
+
+
+def _merge_agy_hook_spec(live_spec, managed_spec):
+    out = dict(live_spec)
+    for key, value in managed_spec.items():
+        if key.startswith("_"):
+            continue
+        if key in _AGY_FLAT_HOOK_EVENTS or key in _AGY_GROUPED_HOOK_EVENTS:
+            continue
+        out[key] = value
+    events = list(dict.fromkeys(
+        [e for e in managed_spec if e in _AGY_FLAT_HOOK_EVENTS or e in _AGY_GROUPED_HOOK_EVENTS]
+        + [e for e in live_spec if e in _AGY_FLAT_HOOK_EVENTS or e in _AGY_GROUPED_HOOK_EVENTS]
+    ))
+    for event in events:
+        if event in _AGY_GROUPED_HOOK_EVENTS:
+            merged_event = merge_hooks({event: live_spec.get(event, [])},
+                                       {event: managed_spec.get(event, [])}).get(event)
+            if merged_event:
+                out[event] = merged_event
+            else:
+                out.pop(event, None)
+        else:
+            handlers = [dict(h) for h in managed_spec.get(event, []) if isinstance(h, dict)]
+            commands = {_normal(h.get("command", "")) for h in handlers}
+            scripts = set().union(*[_scripts(h.get("command", "")) for h in handlers] or [set()])
+            handlers.extend(_filter_agy_handlers(live_spec.get(event, []), commands, scripts))
+            if handlers:
+                out[event] = handlers
+            else:
+                out.pop(event, None)
+    return out
+
+
+def merge_agy_hooks(live, managed):
+    """~/.gemini/config/hooks.json: top-level keys are named hooks, each holding Antigravity
+    lifecycle events (flat handler lists for SessionStart/PreInvocation/PostInvocation/Stop,
+    matcher groups for PreToolUse/PostToolUse). Live-only named hooks survive minus DENY
+    handlers; managed named hooks fold absolute-path installer copies into portable $HOME."""
+    out = {}
+    for name in list(managed) + [n for n in live if n not in managed]:
+        if name.startswith("_"):
+            continue
+        live_spec = live.get(name) if isinstance(live.get(name), dict) else {}
+        managed_spec = managed.get(name) if isinstance(managed.get(name), dict) else {}
+        merged = _merge_agy_hook_spec(live_spec, managed_spec)
+        if merged or name in managed:
+            out[name] = merged
+    return out
+
+
+def merge_agy_settings(live, managed):
+    """~/.gemini/antigravity-cli/settings.json: sparse-persistence-aware merge.
+    Managed non-default keys win; keys listed in `_unset` are deleted so agy uses its system
+    defaults without fighting sparse normalization on startup. `permissions.{allow,ask,deny}`
+    union-merge so interactive TUI 'Always allow' approvals survive; `statusLine` keeps live
+    normalization when it already points at the managed command and stays enabled."""
+    out = dict(live)
+    for key in managed.get("_unset", ()):
+        out.pop(key, None)
+    for key, value in managed.items():
+        if key.startswith("_"):
+            continue
+        if key == "permissions" and isinstance(value, dict):
+            live_perms = out.get("permissions") if isinstance(out.get("permissions"), dict) else {}
+            merged_perms = dict(live_perms)
+            for list_key in ("allow", "ask", "deny"):
+                if list_key not in value:
+                    continue
+                seen = []
+                for item in list(value[list_key]) + list(live_perms.get(list_key) or []):
+                    if item not in seen:
+                        seen.append(item)
+                merged_perms[list_key] = seen
+            out["permissions"] = merged_perms
+        elif key == "statusLine" and isinstance(value, dict):
+            live_sl = out.get("statusLine")
+            if (isinstance(live_sl, dict)
+                    and live_sl.get("command") == value.get("command")
+                    and live_sl.get("enabled", True) is not False):
+                out["statusLine"] = live_sl
+            else:
+                out["statusLine"] = value
+        elif isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
 def _local_package(entry):
     source = entry if isinstance(entry, str) else entry.get("source", "")
     return source.startswith((".", "/", "~"))
@@ -404,11 +511,15 @@ def _write_if_changed(path, text):
 
 def enable_project_servers():
     """Switch each project server on in its repositories for pi (.pi/mcp.json), Codex
-    (.codex/config.toml) and opencode (.opencode/opencode.jsonc): an override of just
-    `enabled`, since each merges a project entry over the user-level one. Claude Code gets the
-    full server at local scope from modify_private_dot_claude.json instead. Generated files
-    that git would otherwise show go into the repo's .git/info/exclude. Prints what changed."""
+    (.codex/config.toml), opencode (.opencode/opencode.jsonc) and Antigravity
+    (.agents/mcp_config.json): pi/Codex/opencode override just `enabled` over the user-level
+    entry, while Antigravity gets the full server entry (global mcp_config.json omits project
+    servers to avoid name collisions). Claude Code gets the full server at local scope from
+    modify_private_dot_claude.json instead. Generated files that git would otherwise show go
+    into the repo's .git/info/exclude. Prints what changed."""
+    all_servers = mcp_servers()
     for name, repos in project_servers().items():
+        server = all_servers[name]
         for repo in repos:
             changed = []
             # pi: project entries without command/url override enabled only.
@@ -432,6 +543,15 @@ def enable_project_servers():
             data.setdefault("mcp", {}).setdefault(name, {})["enabled"] = True
             if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
                 changed.append(rel)
+            # Antigravity: workspace .agents/mcp_config.json carries the full server entry.
+            rel = ".agents/mcp_config.json"
+            path = os.path.join(repo, rel)
+            data = json.load(open(path)) if os.path.exists(path) else {}
+            have = (data.get("mcpServers") or {}).get(name)
+            if have is None or _agy_spec(have) != _agy_spec(server):
+                data.setdefault("mcpServers", {})[name] = _agy_entry(server)
+                if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
+                    changed.append(rel)
             for rel in changed:
                 _exclude(repo, rel)
             if changed:
@@ -468,6 +588,44 @@ def _claude_entry(server):
             entry["oauth"] = {"clientId": _client_id(server), "callbackPort": CALLBACK_PORT["claude"]}
         return entry
     return dict({"type": "stdio"}, **_spec(server))
+
+
+def _agy_spec(entry):
+    url = entry.get("serverUrl") or entry.get("url")
+    if url:
+        spec = {"serverUrl": url}
+        if _client_id(entry):
+            spec["clientId"] = _client_id(entry)
+        return spec
+    return {"command": entry.get("command"), "args": list(entry.get("args", [])), "env": dict(entry.get("env", {}))}
+
+
+def _agy_entry(server):
+    if "url" in server:
+        entry = {"serverUrl": server["url"]}
+        if _client_id(server):
+            entry["oauth"] = {"clientId": _client_id(server)}
+        return entry
+    entry = {"command": server.get("command"), "args": list(server.get("args", []))}
+    if server.get("env"):
+        entry["env"] = dict(server["env"])
+    return entry
+
+
+def merge_agy_mcp(live, servers):
+    """~/.gemini/config/mcp_config.json: each enabled shared server set globally; entries whose
+    effective transport/endpoint/clientId already match are left verbatim so user tweaks
+    (disabled, timeoutSeconds, tools, headers) survive. Disabled, wrong-host, and project-scoped
+    servers are omitted globally (project servers go into <repo>/.agents/mcp_config.json)."""
+    current = {k: v for k, v in live.get("mcpServers", {}).items() if k not in RETIRED_MCP or k in servers}
+    for name, server in servers.items():
+        if server.get("enabled") is False:
+            current.pop(name, None)
+            continue
+        if name in current and isinstance(current[name], dict) and _agy_spec(current[name]) == _agy_spec(server):
+            continue
+        current[name] = _agy_entry(server)
+    return live if current == live.get("mcpServers", {}) else dict(live, mcpServers=current)
 
 
 # What Claude Code writes for a project it has not opened yet (`claude mcp add -s local`).

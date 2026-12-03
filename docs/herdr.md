@@ -54,10 +54,11 @@ Homebrew installs it on the Macs; on the NUC it is a pinned release binary in
   the fix (herdr#5236) is merged but not released as of 0.9.5. Until then, close
   windows rather than quitting Ghostty while panes matter, or run what must outlive
   it on the NUC.
-- **Agent hooks**: `herdr integration install <claude|codex|pi|opencode>` writes
-  herdr's own hook scripts (e.g. `~/.claude/hooks/herdr-agent-state.sh`) and an
-  entry in each harness's settings. The repo's managed Claude Code and Codex hooks
-  already carry that entry with a portable `$HOME` path, and the provisioning script
+- **Agent hooks**: `herdr integration install <claude|codex|pi|opencode|antigravity-cli>` writes
+  herdr's own hook scripts (e.g. `~/.claude/hooks/herdr-agent-state.sh`,
+  `~/.gemini/config/hooks/herdr-agent-state.sh`) and an entry in each harness's
+  settings. The repo's managed Claude Code, Codex and Antigravity hooks already
+  carry that entry with a portable `$HOME` path, and the provisioning script
   folds the installer's copy into it in the same apply. The `herdr` provisioning script's hooks section reruns the installer
   for any harness `herdr integration status` does not report current, since a
   herdr release can bump a hook's version.

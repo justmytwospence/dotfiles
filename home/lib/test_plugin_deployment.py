@@ -1944,6 +1944,44 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
         self.assertFalse((self.home / ".agents/skills/unwanted").exists())
         subprocess.run(cmd + ["verify"], check=True, capture_output=True)
 
+    def test_agy_skills_manifest_and_herdr_hook_fold(self):
+        manifest = json.loads(self.render("private_dot_gemini/config/skills.json.tmpl"))
+        self.assertEqual(manifest["entries"][0]["path"], os.path.join(os.path.expanduser("~"), ".agents/skills"))
+        script = self.render(".chezmoitemplates/converge/herdr-hooks.sh")
+        if not script.strip():
+            self.skipTest("herdr is not installed")
+        self.assertIn("antigravity-cli", script)
+        self.assertIn("private_dot_gemini/config/modify_hooks.json:.gemini/config/hooks.json", script)
+        (self.home / ".gemini/config").mkdir(parents=True)
+        fake_herdr = self.base / "herdr"
+        fake_herdr.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = integration ] && [ \"$2\" = status ]; then\n"
+            "  printf 'claude: current\\ncodex: current\\npi: current\\nopencode: current\\nantigravity-cli: not installed\\n'\n"
+            "  exit 0\n"
+            "fi\n"
+            "if [ \"$1\" = integration ] && [ \"$2\" = install ] && [ \"$3\" = antigravity-cli ]; then\n"
+            "  cat > \"$HOME/.gemini/config/hooks.json\" <<JSON\n"
+            "{\"herdr\":{\"PreInvocation\":[{\"type\":\"command\",\"timeout\":10,\"command\":\"bash '$HOME/.gemini/config/hooks/herdr-agent-state.sh' session\"}]}}\n"
+            "JSON\n"
+            "  exit 0\n"
+            "fi\n"
+            "exit 1\n"
+        )
+        fake_herdr.chmod(0o755)
+        rewritten = script.replace("/opt/homebrew/bin/herdr", str(fake_herdr)).replace(
+            os.path.expanduser("~/.local/bin/herdr"), str(fake_herdr))
+        res = self.run_script("set -u\n" + self.lib(self.converge())
+                              + "export CHEZMOI_SOURCE_DIR=" + shlex.quote(str(ROOT)) + "\n"
+                              + rewritten
+                              + 'echo "failed=${failed[*]+${failed[*]}}"\n')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("failed=\n", res.stdout, res.stdout + res.stderr)
+        hooks = json.loads((self.home / ".gemini/config/hooks.json").read_text())
+        self.assertEqual(len(hooks["herdr"]["PreInvocation"]), 1)
+        self.assertIn("$HOME/.gemini/config/hooks/herdr-agent-state.sh",
+                      hooks["herdr"]["PreInvocation"][0]["command"])
+
 
 if __name__ == "__main__":
     unittest.main()

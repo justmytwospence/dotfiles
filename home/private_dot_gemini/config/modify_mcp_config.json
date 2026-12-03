@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+# ~/.gemini/config/mcp_config.json: shared MCP servers from dot_config/mcp/mcp.managed.json
+# (filtered by `hosts` and omitting project-scoped servers, which go into each repo's
+# .agents/mcp_config.json via converge/project-mcp.sh). User-added servers and per-server
+# tweaks (disabled, timeoutSeconds, tools, headers) survive.
+import os, sys
+sys.dont_write_bytecode = True  # no __pycache__ in the source tree
+os.environ["CHEZMOI_SOURCE_DIR"] = os.environ.get("CHEZMOI_SOURCE_DIR") or os.popen("chezmoi source-path").read().strip()
+sys.path.insert(0, os.path.join(os.environ["CHEZMOI_SOURCE_DIR"], "lib"))
+import agent_settings as a  # noqa: E402
+
+a.run_json(a.MCP_SOURCE, lambda live, _: a.merge_agy_mcp(live, a.mcp_servers()))

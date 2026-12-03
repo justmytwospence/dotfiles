@@ -82,6 +82,7 @@ is a data contract, not the proposed end-user UI.
 |---|---|
 | zsh | `home/dot_zsh/prompt.zsh` calls `home/dot_local/bin/executable_git-status-line` |
 | Claude Code | `home/private_dot_claude/statusline-command.sh` calls that helper for status; preserves responsive layout |
+| Antigravity CLI | `home/private_dot_gemini/antigravity-cli/executable_statusline.sh` calls that helper for status; preserves responsive layout |
 | tmux | `home/dot_tmux.conf` uses the helper's tmux renderer for the active pane; agent badges remain separate |
 | Pi | `~/Projects/pi-plugins/packages/pi-status-footer`; maintain in the suite, not retained standalone repo |
 | OpenCode | `~/Projects/opencode-git-status`; TUI prompt summary |

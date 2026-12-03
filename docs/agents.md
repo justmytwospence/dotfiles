@@ -1,12 +1,14 @@
 # Coding agents
 
-Four harnesses run side by side, each in its own herdr pane: **Claude Code**,
-**Codex**, and the multi-model **pi** and **opencode**. A skill, an instruction or
-an MCP server is written once here and reaches all four.
+Five harnesses run side by side, each in its own herdr pane: **Claude Code**,
+**Codex**, **Antigravity CLI** (`agy`), and the multi-model **pi** and
+**opencode**. A skill, an instruction or an MCP server is written once here and
+reaches all five.
 
-- **Skills** live in `~/.agents/skills`, the cross-vendor directory Codex, pi
-  and opencode read with no configuration. Claude Code reads only
-  `~/.claude/skills`, which is a symlink to it (`home/private_dot_claude/symlink_skills`).
+- **Skills** live in `~/.agents/skills`, the cross-vendor directory Codex, pi,
+  opencode and Antigravity CLI read with no configuration. Claude Code reads only
+  `~/.claude/skills`, which is a symlink to it (`home/private_dot_claude/symlink_skills`);
+  Antigravity App and IDE also get it through `home/private_dot_gemini/config/skills.json.tmpl`.
   Personal skills are authored in `home/dot_agents/skills/<name>/` and written there by
   chezmoi; third-party ones are commit-pinned archives with checksums in
   `home/.chezmoiexternal.toml.tmpl`. Update their URL and checksum, review the scoped
@@ -16,39 +18,54 @@ an MCP server is written once here and reaches all four.
   live in the repo's `AGENTS.md` (`CLAUDE.md` links to it); together these replace
   the former global `dotfiles-sync` skill.
 - **Instructions**: `home/dot_agents/AGENTS.md` is the single source. Codex
-  (`~/.codex/AGENTS.md`), Claude Code (`~/.claude/CLAUDE.md`), pi
-  (`~/.pi/agent/AGENTS.md`) and opencode (`~/.config/opencode/AGENTS.md`) read it
-  through symlinks to `~/.agents/AGENTS.md`. Each tool loads only its own global
-  path, so edit the one file. Nothing else may write instructions or skills:
-  Codex desktop's "import from other agents" sync and the Claude Cowork plugins are
-  pinned off (`CODEX_PINS` in `home/lib/agent_settings.py`).
+  (`~/.codex/AGENTS.md`), Claude Code (`~/.claude/CLAUDE.md`), Antigravity
+  (`~/.gemini/config/AGENTS.md`), pi (`~/.pi/agent/AGENTS.md`) and opencode
+  (`~/.config/opencode/AGENTS.md`) read it through symlinks to
+  `~/.agents/AGENTS.md`. Each tool loads only its own global path, so edit the
+  one file. Nothing else may write instructions or skills: Codex desktop's
+  "import from other agents" sync and the Claude Cowork plugins are pinned off
+  (`CODEX_PINS` in `home/lib/agent_settings.py`).
 - **MCP**: `home/dot_config/mcp/mcp.managed.json` declares the set; `mcp.json.tmpl` renders it to
   `~/.config/mcp/mcp.json`, which pi reads through the `~/.pi/agent/mcp.json` symlink; `opencode.jsonc.tmpl` renders opencode's `mcp`
-  block from it; `home/modify_private_dot_claude.json` and
-  `home/private_dot_codex/modify_private_config.toml` merge it into `~/.claude.json` (minus
-  context7, which the context7 plugin provides) and `~/.codex/config.toml`, leaving
+  block from it; `home/modify_private_dot_claude.json`,
+  `home/private_dot_codex/modify_private_config.toml` and
+  `home/private_dot_gemini/config/modify_mcp_config.json` merge it into `~/.claude.json` (minus
+  context7, which the context7 plugin provides), `~/.codex/config.toml` and
+  `~/.gemini/config/mcp_config.json`, leaving
   every other server and setting alone. Edit mcp.managed.json, `chezmoi apply`. A server
   with `"hosts": ["nuc"]` exists only on those machines (chezmoi `.host`): everywhere else
-  every harness gets it disabled (Claude Code: removed), so a server that needs a local
+  every harness gets it disabled (Claude Code and Antigravity: omitted), so a server that needs a local
   service or command does not fail on the other machines. A server
   with `"enabled": false` and `"projects": "<marker>"` is project-only: off at
   user level everywhere, and switched on in each repo under `~/Projects` that
   contains the marker (vercel: `.vercel`, which `vercel link` writes) on every
-  apply. Claude Code gets it at local scope in `~/.claude.json`; pi, Codex and
+  apply. Claude Code gets it at local scope in `~/.claude.json`; Antigravity gets
+  the full server entry in the repo's `.agents/mcp_config.json`; pi, Codex and
   opencode get an `enabled` override in the repo's `.pi/mcp.json`,
   `.codex/config.toml` and `.opencode/opencode.jsonc` (listed in
   `.git/info/exclude` when untracked), and Codex gets the repo trusted, without
   which it ignores project config. Checkouts in `.worktrees/` don't get it. Signing in
-  stays interactive: `/mcp` in Claude Code and pi, `codex mcp login <name>`,
-  `opencode mcp auth <name>`. Claude Desktop gets remote servers from claude.ai's
+  stays interactive: `/mcp` in Claude Code, pi and `agy`, `codex mcp login <name>`,
+  `opencode mcp auth <name>`. Antigravity's OAuth callback URI is
+  `https://antigravity.google/oauth-callback`, so pre-registered Authelia clients
+  (`*-mcp` in homelab) must allowlist that redirect URI. Claude Desktop gets remote servers from claude.ai's
   connectors (Settings > Connectors), not from this repo: the homelab servers need a
   pre-registered OAuth client, which no stdio bridge (mcp-proxy, mcp-remote) can use.
 - **Settings the harnesses rewrite**: `~/.claude/settings.json`,
-  `~/.codex/hooks.json` and `~/.pi/agent/settings.json` are merges of the repo's
-  `*.managed.json` with the live file (README "Files programs rewrite"). So
-  `pi install <pkg>` or a new Claude setting shows up in `chezmoi diff`, not in
-  git: to keep it everywhere, put it in the managed file. Local-path pi packages
-  (a checkout under test) are left in place.
+  `~/.codex/hooks.json`, `~/.gemini/antigravity-cli/settings.json`,
+  `~/.gemini/config/hooks.json` and `~/.pi/agent/settings.json` are merges of
+  the repo's `*.managed.json` with the live file (README "Files programs
+  rewrite"). So `pi install <pkg>` or a new Claude setting shows up in
+  `chezmoi diff`, not in git: to keep it everywhere, put it in the managed
+  file. Local-path pi packages (a checkout under test) are left in place.
+  Antigravity CLI uses sparse persistence (stripping keys equal to their system
+  defaults at startup), so `settings.managed.json` writes only non-default
+  settings (`altScreenMode`, `enableTerminalSandbox`, `editorMode`,
+  `vimInsertFirst`, `notifications`, `showTips`, `showFeedbackSurvey`,
+  `statusLine`, `permissions`) and enforces desired defaults (`colorScheme` =
+  terminal, `useG1Credits` = false, `allowNonWorkspaceAccess` = false,
+  `copyOnSelect` = true) by removing drifted keys via `_unset`; interactive
+  `permissions` rules union-merge so TUI "Always allow" approvals survive.
 - **Hermes Desktop (Macs)**: `~/Library/Application Support/Hermes/connections.json`
   merges the neighboring `connections.managed.json` through `home/lib/hermes_settings.py`.
   The repo owns the Homelab URL (`https://hermes.spencerboucher.com`), name, OAuth

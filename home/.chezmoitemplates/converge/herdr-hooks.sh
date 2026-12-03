@@ -8,7 +8,8 @@
 converge_herdr_hooks() {
     local status agent stale=() rc=0 pair live
     status=$({{ $herdr | quote }} integration status 2>&1)
-    for agent in claude codex pi opencode; do
+    for agent in claude codex pi opencode antigravity-cli; do
+        [ "$agent" = antigravity-cli ] && [ ! -d "$HOME/.gemini/config" ] && continue
         grep -q "^$agent: current" <<<"$status" || stale+=("$agent")
     done
     ((${#stale[@]})) || return 0
@@ -19,7 +20,7 @@ converge_herdr_hooks() {
     # The repo's managed hooks already carry herdr's entry with a portable $HOME path;
     # fold the installer's absolute-path copies into them now, with the same merge the
     # modify_ targets use, so the host converges without a second apply.
-    for pair in private_dot_claude/modify_settings.json:.claude/settings.json private_dot_codex/modify_hooks.json:.codex/hooks.json; do
+    for pair in private_dot_claude/modify_settings.json:.claude/settings.json private_dot_codex/modify_hooks.json:.codex/hooks.json private_dot_gemini/config/modify_hooks.json:.gemini/config/hooks.json; do
         live=$HOME/${pair#*:}
         [ -f "$live" ] || continue
         python3 "$CHEZMOI_SOURCE_DIR/${pair%%:*}" <"$live" >"$live.merge" && mv "$live.merge" "$live" || rc=1

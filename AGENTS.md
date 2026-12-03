@@ -43,10 +43,12 @@ Before changing this repo or applying its configuration, read `.agents/skills/ch
 |---|---|
 | `~/.claude/settings.json` | `private_dot_claude/settings.managed.json`: managed keys win; hooks merge |
 | `~/.codex/hooks.json` | `private_dot_codex/hooks.managed.json`: managed keys win; hooks merge |
+| `~/.gemini/antigravity-cli/settings.json` | `private_dot_gemini/antigravity-cli/settings.managed.json`: sparse-persistence merge; managed non-default keys win, `_unset` enforces defaults, `permissions` lists union-merge |
+| `~/.gemini/config/hooks.json` | `private_dot_gemini/config/hooks.managed.json`: named hooks merge; herdr installer copies fold into portable `$HOME` |
 | `~/.pi/agent/settings.json` | `private_dot_pi/private_agent/settings.managed.json`: managed keys win; additional local-path packages survive |
 | `~/.pi/agent/pi-plan-mode.json` | Neighboring `pi-plan-mode.managed.json`: **live settings win**; defaults fill missing keys |
 | `~/.config/ttt/settings.json` | `dot_config/ttt/settings.managed.json`: recursive managed-wins merge |
-| `~/.claude.json`, `~/.codex/config.toml`, `~/.config/mcp/mcp.json` | `dot_config/mcp/mcp.managed.json` (`hosts` gates a server per machine), plus explicit pins in the merge library; unrelated application state survives |
+| `~/.claude.json`, `~/.codex/config.toml`, `~/.gemini/config/mcp_config.json`, `~/.config/mcp/mcp.json` | `dot_config/mcp/mcp.managed.json` (`hosts` gates a server per machine), plus explicit pins in the merge library; unrelated application state survives |
 | CodexBar config and `com.steipete.codexbar` preferences (Macs) | `.chezmoidata/codexbar.json`: explicit non-secret preferences, five provider entries and layout rules win; credentials and unrelated state survive through `lib/codexbar_settings.py`, not a `modify_*` target |
 | `com.superlogical.rex` preferences (Macs) | `.chezmoidata/rex.json`: allowlisted typed keys only, through `lib/rex_settings.py`; identities, host records, sessions, credentials and other runtime state remain local |
 
