@@ -24,3 +24,5 @@
 .lmstudio/.internal/user-concrete-model-default-config/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf.json
 # 2026-12-02: Switchyard became PiFi; the extension is pifi.js.
 .pi/agent/extensions/switchyard.js
+# 2026-12-02: opencode-antigravity-auth retired; Gemini uses the native agy CLI.
+.config/opencode/antigravity.json

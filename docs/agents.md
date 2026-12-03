@@ -105,9 +105,9 @@ reaches all five.
   SessionStart install check. `home/dot_config/coral/agents.yaml` binds one runtime
   per harness (`claude` default, `codex`, `opencode`, `pi`) on that harness's
   default model; `coral agents doctor` pings each to check auth.
-- **opencode comes from npm** (`npm install -g --allow-scripts=opencode-ai
-  opencode-ai`), not Homebrew, whose bottle has crashed at startup; the
-  `--allow-scripts` lets the postinstall fetch the real binary.
+- **opencode comes from pnpm** (`pnpm add -g --allow-build=@opencode/cli @opencode/cli`),
+  not Homebrew, whose bottle has crashed at startup; `--allow-build` lets the
+  postinstall fetch the real binary while still honoring the 7-day release cooldown.
 - **Local models** (pro Mac): MTPLX and llama.cpp behind llama-swap on `:8000`
   (`home/dot_config/llama-swap`, the LaunchAgent), providers `mtplx` and `local-gguf` in
   pi's `models.json` and `opencode.jsonc`; choices, installation and verification
@@ -213,14 +213,13 @@ plugin, to put checkouts there.
 | pi-herdr `where: "worktree"` (with `fork: true` to carry the conversation), pi-subagents `worktree: true` | pi-herdr passes the path and origin's default branch to herdr's `worktree.create`, then continues a forked conversation there as a child (the original session stays in the main checkout); pi-subagents runs `git worktree add` |
 | herdr-plugins' `worktree-reaper` | removes landed, clean, idle worktrees with their space and branch (the plugin, not the agent, ends a worktree's life) |
 | Claude Code `-w`, `EnterWorktree`, `isolation: "worktree"`, Claude Desktop sessions | inline WorktreeCreate/WorktreeRemove hooks in `settings.managed.json` (`git worktree add` on branch `worktree-<name>`; remove deletes that branch only if merged) |
-| OpenCode Desktop "New workspace" | `worktree.directory` in `opencode.jsonc`, which takes effect with opencode v2; 1.18 ignores it (`~/.local/share/opencode/worktree/<project id>/`), so don't use it until v2 |
+| OpenCode v2 (`opencode run -w`, Desktop "New workspace") | `worktree.directory` in `opencode.jsonc` (`.worktrees`) |
 | Codex app and CLI | off: Codex-managed worktrees go to `$CODEX_HOME/worktrees`, detached, with no setting to move them, so `features.worktrees = false` is pinned (`CODEX_PINS`) |
 
 Not usable, because they have only one global location: herdr's sidebar "New
 worktree" (`[worktrees] directory`; use `prefix+G`), Paseo's worktree isolation
-(`~/.paseo/worktrees/<hash>/`), Codex's managed worktrees
-([openai/codex#10599](https://github.com/openai/codex/issues/10599)) and OpenCode
-Desktop before v2.
+(`~/.paseo/worktrees/<hash>/`), and Codex's managed worktrees
+([openai/codex#10599](https://github.com/openai/codex/issues/10599)).
 
 Branch names stay each tool's own (`worktree-<name>` from Claude Code,
 `subagent/...` from pi-subagents).

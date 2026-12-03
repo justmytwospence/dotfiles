@@ -9,7 +9,7 @@ agents:
     runtime: claude_code
   codex:
     command: codex
-    model: gpt-6-astra
+    model: gpt-6.2-astra
     runtime: codex
   opencode:
     command: opencode

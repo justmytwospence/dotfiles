@@ -125,7 +125,14 @@ def merge_agent_settings(live, managed):
     """~/.claude/settings.json, ~/.codex/hooks.json."""
     if "hooks" in managed or "hooks" in live:
         managed = dict(managed, hooks=merge_hooks(live.get("hooks", {}), managed.get("hooks", {})))
-    return deep_merge(live, managed, replace=REPLACE)
+    merged = deep_merge(live, managed, replace=REPLACE)
+    # Claude Code's structured `voice` object replaces the legacy `voiceEnabled` alias.
+    if "voice" in managed:
+        merged.pop("voiceEnabled", None)
+    # CLAUDE_CODE_FORK_SUBAGENT is now on by default everywhere; retire the old pin.
+    if isinstance(merged.get("env"), dict) and merged["env"].get("CLAUDE_CODE_FORK_SUBAGENT") == "1":
+        merged["env"] = {k: v for k, v in merged["env"].items() if k != "CLAUDE_CODE_FORK_SUBAGENT"}
+    return merged
 
 
 _AGY_FLAT_HOOK_EVENTS = ("SessionStart", "PreInvocation", "PostInvocation", "Stop")
@@ -683,6 +690,10 @@ CODEX_PINS = (
     # (~/.local/bin/git-status-line) Codex can show: it has no dirty or ahead/behind item.
     (re.compile(r"tui$"), "status_line",
      '["model-with-reasoning", "current-dir", "git-branch", "thread-name"]', "tui"),
+    # Modal Vim editing in the Codex prompt composer (matching Claude Code, pi and agy).
+    (re.compile(r"tui$"), "vim_mode_default", "true", "tui"),
+    # Keep the welcome screen clean (matching agy showTips = false).
+    (re.compile(r"tui$"), "show_tooltips", "false", "tui"),
 )
 
 

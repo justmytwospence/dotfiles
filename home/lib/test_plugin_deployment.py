@@ -1753,11 +1753,16 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
                                               if not l.lstrip().startswith("//")))
                 self.assertEqual(config["plugins"], [
                     "@ex-machina/opencode-anthropic-auth@2.0.0-next.5",
-                    "@cortexkit/opencode-antigravity-auth@3.1.12",
                 ])
+                self.assertEqual(config["update"], "disable")
+                self.assertFalse((ROOT / "dot_config/opencode/antigravity.json").exists())
+                self.assertIn(".config/opencode/antigravity.json",
+                              (ROOT / ".chezmoiremove").read_text().splitlines())
                 cli = json.loads(self.render("dot_config/opencode/cli.json.tmpl"))
                 self.assertEqual(cli["plugins"], ["./herdr-opencode"])
+                self.assertEqual(cli["theme"], {"name": "solarized", "mode": "system"})
                 shell = self.render("dot_zshenv.tmpl")
+                self.assertNotIn("google/antigravity-gemini-", shell)
                 externals = self.render(".chezmoiexternal.toml.tmpl")
                 for name in self.RETIRED_CLAUDE:
                     self.assertNotIn(name, shell)

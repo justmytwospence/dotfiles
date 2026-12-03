@@ -2,8 +2,7 @@
   "syncClaudeAiSkills": false,
   "syncClaudeAiPlugins": false,
   "env": {
-    "CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT": "1",
-    "CLAUDE_CODE_FORK_SUBAGENT": "1"
+    "CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT": "1"
   },
   "attribution": {
     "commit": "",
@@ -212,6 +211,10 @@
   "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true,
-  "voiceEnabled": true,
+  "useAutoModeDuringPlan": true,
+  "externalEditorContext": true,
+  "voice": {
+    "enabled": true
+  },
   "promptSuggestionEnabled": true
 }

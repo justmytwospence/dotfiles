@@ -1,7 +1,7 @@
 ---
-description: Independent read-only planner (GPT-6 Astra). Used by /multiplan; can delegate to scout-sol.
+description: Independent read-only planner (GPT-6.2 Astra). Used by /multiplan; can delegate to scout-sol.
 mode: subagent
-model: openai/gpt-6-astra
+model: openai/gpt-6.2-astra
 variant: xhigh
 hidden: true
 permission:

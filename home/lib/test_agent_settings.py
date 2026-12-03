@@ -504,5 +504,30 @@ class AgyConfig(unittest.TestCase):
                          "../../.agents/AGENTS.md")
 
 
+class HarnessUpdates(unittest.TestCase):
+    def test_claude_migrates_voice_and_retires_fork_subagent_env(self):
+        managed = json.loads((ROOT / "private_dot_claude/settings.managed.json").read_text())
+        live = {
+            "voiceEnabled": True,
+            "env": {"CLAUDE_CODE_FORK_SUBAGENT": "1", "KEEP_ME": "yes"},
+        }
+        out = a.merge_agent_settings(live, managed)
+        self.assertNotIn("voiceEnabled", out)
+        self.assertEqual(out["voice"], {"enabled": True})
+        self.assertIs(out["useAutoModeDuringPlan"], True)
+        self.assertIs(out["externalEditorContext"], True)
+        self.assertNotIn("CLAUDE_CODE_FORK_SUBAGENT", out["env"])
+        self.assertEqual(out["env"]["KEEP_ME"], "yes")
+        # Explicit opt-out ("0") survives.
+        opt_out = a.merge_agent_settings({"env": {"CLAUDE_CODE_FORK_SUBAGENT": "0"}}, managed)
+        self.assertEqual(opt_out["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0")
+
+    def test_codex_pins_vim_mode_and_hides_tooltips(self):
+        out = a.merge_codex_toml("", {})
+        self.assertIn("vim_mode_default = true", out)
+        self.assertIn("show_tooltips = false", out)
+        self.assertEqual(a.merge_codex_toml(out, {}), out)
+
+
 if __name__ == "__main__":
     unittest.main()
