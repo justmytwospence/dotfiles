@@ -131,8 +131,8 @@
         },
         {
           "bin": "agy",
-          "cmd": "curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --skip-path --skip-aliases",
-          "_comment": "Google Antigravity CLI (agy). Updates itself via `agy update`; --skip-path/--skip-aliases keeps shell rc files under chezmoi."
+          "cmd": "curl -fsSL https://antigravity.google/cli/install.sh | sed 's|\"\\$BINARY_PATH\" install|\"$BINARY_PATH\" install --skip-path --skip-aliases|g' | bash",
+          "_comment": "Google Antigravity CLI (agy) into ~/.local/bin/agy. Self-updates via `agy update`; --skip-path/--skip-aliases keeps shell rc files under chezmoi."
         }
       ],
       "agentbox-box": []
