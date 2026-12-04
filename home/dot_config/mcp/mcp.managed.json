@@ -127,6 +127,7 @@
       "description": "Drive iOS simulators and Android emulators (and real devices): screenshots, accessibility tree, taps, swipes, typing, open URL, install and launch apps, logs. On for repos with a mobile-testing skill; boot a simulator or emulator first."
     },
     "chrome-live": {
+      "hosts": ["mac-pro", "mac-air"],
       "command": "npx",
       "args": [
         "--prefix",
@@ -135,9 +136,12 @@
         "chrome-devtools-mcp@latest",
         "--autoConnect",
         "--experimentalIncludeAllPages=true",
-        "--categoryEmulation=false"
+        "--categoryEmulation=false",
+        "--redactNetworkHeaders",
+        "--no-usage-statistics",
+        "--no-performance-crux"
       ],
-      "description": "Drive the user's own running Chrome (logged-in sessions). Needs remote debugging enabled at chrome://inspect/#remote-debugging; Chrome asks to allow each connection."
+      "description": "The user's own running Chrome on this Mac (logged-in profile): show and click through real apps, demos, previews and dev servers in a tab you open with new_page, and read their console and network. Load the chrome-live skill first. Needs remote debugging on at chrome://inspect/#remote-debugging; Chrome asks to allow each connection. Macs only."
     }
   }
 }
