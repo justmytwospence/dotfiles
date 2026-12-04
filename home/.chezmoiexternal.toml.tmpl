@@ -119,6 +119,17 @@ stripComponents = 1
 exact = true
 {{- end }}
 
+{{ if eq .host "mac-pro" -}}
+# llama.cpp's own macOS build for the local GGUF routes (docs/local-models.md):
+# llama-swap runs .local/opt/llama.cpp/llama-server. Pin in .chezmoidata/local_models.json.
+[".local/opt/llama.cpp"]
+type = "archive"
+url = "https://github.com/ggml-org/llama.cpp/releases/download/{{ .localModels.llamaCpp.tag }}/llama-{{ .localModels.llamaCpp.tag }}-bin-macos-arm64.tar.gz"
+checksum.sha256 = {{ .localModels.llamaCpp.sha256 | quote }}
+stripComponents = 1
+exact = true
+{{- end }}
+
 {{ if eq .chezmoi.os "linux" -}}
 # Linux release binaries from .chezmoidata/linux.json (the Brewfile's counterpart),
 # pinned by tag and sha256. Bump with `python3 lib/linux_releases.py pin <name>`.

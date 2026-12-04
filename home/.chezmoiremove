@@ -26,3 +26,5 @@
 .pi/agent/extensions/switchyard.js
 # 2026-12-02: opencode-antigravity-auth retired; Gemini uses the native agy CLI.
 .config/opencode/antigravity.json
+# 2026-12-04: Qwen3.8 27B (MTPLX) retired; Qwen4 35B-A3B replaces it.
+.lmstudio/models/Youssofal/Qwen3.8-27B-MTPLX-Optimized-Speed

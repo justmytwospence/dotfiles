@@ -1,5 +1,11 @@
 {
   "localModels": {
+    "llamaCpp": {
+      "_comment": "llama.cpp release build for the llama.cpp routes, ahead of Homebrew's bottle. Bump tag and sha256 together (macos-arm64 asset).",
+      "tag": "b12977",
+      "version": "1.1.1",
+      "sha256": "3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9"
+    },
     "additions": [
       {
         "id": "nanbeige43-33b",
@@ -39,6 +45,65 @@
             "name": "Nanbeige_Nanbeige4.3-33B-Q4_K_M.gguf",
             "size": 20788825216,
             "sha256": "2cef79855ca47ee6571e166db32a07089e34f3cf78e0397b262d124ddb814c37"
+          }
+        ]
+      },
+      {
+        "id": "qwen4-35b-a3b",
+        "provider": "local-gguf",
+        "name": "Qwen4 35B-A3B Q4 (local)",
+        "runtime": "llama.cpp",
+        "directory": ".local/share/local-models/qwen4-35b-a3b",
+        "contextWindow": 262144,
+        "maxTokens": 65536,
+        "input": [
+          "text",
+          "image"
+        ],
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "downloadBytes": 37142186528,
+        "settings": {
+          "modelFile": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+          "mmprojFile": "mmproj-BF16.gguf",
+          "gpuLayers": 99,
+          "flashAttention": "on",
+          "parallel": 1,
+          "batchSize": 2048,
+          "microBatchSize": 512,
+          "cacheTypeK": "q8_0",
+          "cacheTypeV": "q8_0",
+          "specType": "draft-mtp",
+          "specDraftMax": 2,
+          "loadMode": "mmap",
+          "lazyMode": "on",
+          "overrideTensor": "per_layer_token_embd=CPU",
+          "jinja": true,
+          "reasoningFormat": "deepseek",
+          "reasoning": "on",
+          "temperature": 1.0,
+          "topP": 0.95,
+          "topK": 20,
+          "minP": 0,
+          "repeatPenalty": 1.0
+        },
+        "files": [
+          {
+            "name": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+            "size": 24719106144,
+            "sha256": "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+            "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+          },
+          {
+            "name": "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+            "size": 11520258240,
+            "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+            "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"
+          },
+          {
+            "name": "mmproj-BF16.gguf",
+            "size": 902822144,
+            "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"
           }
         ]
       }

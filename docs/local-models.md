@@ -7,11 +7,41 @@ catalog but do not run these services.
 
 | Provider / model ID | Choice | When to use it |
 |---|---|---|
-| `mtplx/mtplx-inkling-2-mini-optimized-speed` | Inkling 2 Mini (26B MoE, 3.4B active), NVFP4 experts with MTP | Fastest; text and images; 256K context |
-| `mtplx/mtplx-qwen38-27b-optimized-speed` | Qwen3.8 27B, MLX 4-bit with MTP | Dense fast choice; text and images; 128K context |
-| `local-gguf/nanbeige43-33b` | Nanbeige4.3 33B, GGUF Q4_K_M | Hardest agentic and coding work; text only; slower |
+| `local-gguf/qwen4-35b-a3b` | Qwen4 35B-A3B (MoE, 3B active), GGUF UD-Q4_K_XL with MTP | Default local choice: fastest and strongest here; text and images; 256K context |
+| `mtplx/mtplx-inkling-2-mini-optimized-speed` | Inkling 2 Mini (26B MoE, 3.4B active), NVFP4 experts with MTP | Fast alternative; text and images; 256K context |
+| `local-gguf/nanbeige43-33b` | Nanbeige4.3 33B, GGUF Q4_K_M | Dense, text only, about 7x slower; kept pending use |
 
-## Why these two
+## Qwen4 35B-A3B (2026-12-04)
+
+Released 2026-12-03 with day-0 llama.cpp support (v1.1.1). Third-party and
+vendor-chart scores against the current routes:
+
+| Model | AA Index v5 | Terminal-Bench 4.1 | DeepSWE |
+|---|---|---|---|
+| Qwen4-35B-A3B | 25 | 21.2 | 61.8 |
+| Inkling 2 Mini | 20 | 5.6 | 48.2 |
+| Qwen3.8-27B (retired) | 20 | 5.6 | 42.2 |
+| Nanbeige4.3-33B | – | – | 65.5 |
+
+Measured on this M5 Pro the same day with one harness (streaming, server
+timings; five small Python tasks checked against unit tests, thinking on):
+
+| | Qwen4 | Inkling 2 Mini | Nanbeige4.3 |
+|---|---|---|---|
+| Decode, short prompt | 62–72 tok/s | 56–57 tok/s | 9.5 tok/s |
+| Prefill / decode at ~22K | 715 / 51 tok/s | 985 / 40 tok/s | 126 / 6.7 tok/s |
+| Edit-style rewrite (2.5K out) | 70 tok/s | 42 tok/s | 46 tok/s (n-gram) |
+| Tool round trip, thinking off and on | pass | pass | pass |
+| Coding tasks passed | 5/5 (high), 5/5 (xhigh) | at least 4/5 (high) | 3/5 |
+| Time per coding task | 40–75 s (high) | 55–200 s | 8–18 min |
+
+At 97K tokens Qwen4 prefilled at 583 tok/s (under 3 min) and still decoded at
+50 tok/s; Nanbeige manages ~78 and ~4 at 62K. Image input answered correctly.
+Five tasks are a smoke test, not a benchmark. Qwen3.8-27B retired the same
+day: Artificial Analysis marks it superseded by Qwen4, which beats it on every
+agentic row. Whether Qwen4 also retires Inkling and Nanbeige is left to use.
+
+## Earlier review (2026-11-21)
 
 Reviewed 2026-11-21 against the open-weight models that fit 64GB of unified
 memory. Vendor-reported agentic scores (Terminal-Bench 2.1 with Terminus 2,
@@ -24,21 +54,22 @@ DeepSWE with mini-swe-agent):
 | Nemotron 3.5 Bolt 74B-A9B (IQ2) | 51.0 | – |
 | Qwen3.6-35B-A3B | ~44.5 | ~0 |
 
-The retired routes were Qwen3.6-35B-A3B (MTPLX), Nemotron 3.5 Bolt (Metal
+Qwen3.8-27B stayed as the dense MTPLX route until 2026-12-04. The routes
+retired on 2026-11-21 were Qwen3.6-35B-A3B (MTPLX), Nemotron 3.5 Bolt (Metal
 GGUF), the LM Studio copy of Qwen3.8-27B (a duplicate of the MTPLX pack) and the
 Qwen3.8-27B Quality Q8 pack (same model, higher precision, about 20 tok/s).
 Larger MoE releases (Qwen3.8-Flash-Next, GLM-5.3-Flash, Hy4-flash) do not fit.
 
 Candidates to revisit:
 
-- **DaisyRose-27B** (RadixArk): RL-only fine-tune of Qwen3.8-27B, a drop-in
-  replacement with somewhat higher reported scores. Replace the MTPLX Speed pack
-  once an MTP-capable MTPLX pack exists.
+- **Qwen4-35B-A3B MTPLX pack** (`Youssofal/Qwen4-35B-A3B-MTPLX-Optimized-Speed`):
+  unverified on release day. mlx-lm loads the whole n-gram table into memory
+  (~32 GB peak), so llama.cpp, which reads it from SSD, serves Qwen4 for now.
+- **Inkling 2 Mini DFlash2 draft**, new in llama.cpp v1.1.1: a possible
+  llama.cpp route for Inkling.
 
 Inkling 2 Mini (Thinking Machines, looped MoE) took the fast-sparse slot on
-2026-11-23, once MTPLX 2.13 published a verified pack, without waiting for
-llama.cpp's looped-architecture support. Vendor coding scores are above
-Qwen3.8-27B. If it holds up in use, Qwen3.8 27B is dominated and can retire.
+2026-11-23, once MTPLX 2.13 published a verified pack.
 
 ## Checking fit with llmfit
 
@@ -48,8 +79,10 @@ memory budget, and `llmfit fit --json` to scan candidates. Its composite score
 favours small fast models and knows nothing of agentic quality, and its speeds
 are a bandwidth roofline (it assumes 307 GB/s; this M5 Pro measures ~430), so
 use it for memory budgets and as a candidate list, not for selection. On
-2026-11-23 it put the routes at 33 GB (Nanbeige, 131K, q8_0 KV), 24 GB (Qwen,
-131K) and 28 GB (Inkling, 131K) of the 52 GB Metal budget. `llmfit bench`
+2026-11-23 it put the routes at 33 GB (Nanbeige, 131K, q8_0 KV) and 28 GB
+(Inkling, 131K) of the 52 GB Metal budget. Qwen4 wired about 20 GB serving
+97K tokens: three of four layers keep a fixed-size state, and the n-gram
+table stays on disk. `llmfit bench`
 against llama-swap fails (its warmup trips the concurrency limit of 1); time
 streaming requests instead. `mtplx forge discover --query <name>` lists
 MTPLX packs, which llmfit does not distinguish.
@@ -77,9 +110,31 @@ prompt; a 23K-token prompt prefilled at ~830 tok/s (28 s) and decoded at ~32
 tok/s (~17 while a download competed for memory); a tool round trip and low
 reasoning effort passed.
 
-**Qwen3.8 27B (MTPLX)** keeps MTPLX's own defaults for its pack (Turbo profile,
-128K context, 32K output). Do not run `mtplx start pi` or `mtplx start
-opencode`: they rewrite client configuration owned by chezmoi.
+Do not run `mtplx start pi` or `mtplx start opencode`: they rewrite client
+configuration owned by chezmoi.
+
+**The llama.cpp routes** run llama.cpp's own macOS release build, pinned in
+`home/.chezmoidata/local_models.json` (`llamaCpp`) and unpacked by a chezmoi
+external into `~/.local/opt/llama.cpp`, not Homebrew's `llama-server`. Qwen4
+needs v1.1.1, which Homebrew had not bottled; its formula builds against
+Homebrew's older `ggml`, so `--HEAD` fails too. Bump the tag and sha256
+together from the `llama-<tag>-bin-macos-arm64.tar.gz` asset.
+
+**Qwen4 35B-A3B** loads shard 1 of unsloth's UD-Q4_K_XL. llama.cpp finds shard
+2, the 11.5 GB n-gram ("engram") table, and with `--load-mode mmap --lazy-mode
+on -ot per_layer_token_embd=CPU` reads it from SSD on demand instead of wiring
+it. Heavy disk activity therefore slows decoding (31–41 instead of 62–72 tok/s
+during a large cleanup). The MTP head is embedded: `--spec-type draft-mtp
+--spec-draft-n-max 2` (unsloth's recommended depth; acceptance 0.6–0.8).
+Context is 262,144 tokens with a q8_0 cache on the 10 attention layers;
+output 65,536. Sampling is the card's thinking-mode set (temperature 1.0,
+top-p 0.95, top-k 20). Thinking is graded through the template's
+`reasoning_effort` (`off`, `low`, `high` default, `xhigh`); pi maps its levels
+onto those and hides medium, which clamps to high. The template rejects
+`enable_thinking=true` (what `--reasoning on` injects) together with
+`reasoning_effort=off`, so pi sends `enable_thinking` alongside. Loading took
+25 s warm and 3 min with a cold page cache, inside llama-swap's 300 s
+health-check timeout.
 
 **Nanbeige4.3 33B** is a dense Llama-architecture model run by Homebrew's
 `llama-server`. It loads with 131,072 tokens of context and a q8_0 KV cache
@@ -124,33 +179,35 @@ An explicit local operation, not part of normal apply. No weights belong in Git,
 chezmoi externals or provisioning scripts. The pinned inventory is in
 `home/.chezmoidata/local_models.json`.
 
-The MTPLX packs:
+The MTPLX pack:
 
 ```sh
 mtplx pull Youssofal/Inkling-2-Mini-MTPLX-Optimized-Speed --cache-dir "$HOME/.mtplx/models"
-mtplx pull Youssofal/Qwen3.8-27B-MTPLX-Optimized-Speed --cache-dir "$HOME/.mtplx/models"
 ```
 
-Nanbeige (20,788,825,216 bytes). The script resumes a partial file and moves it
-into place only after its byte count and SHA-256 match; a failed check leaves
-the partial for inspection:
+The GGUF routes take their files, repo paths, sizes and SHA-256 from the
+manifest. This resumes partial files and moves each into place only after its
+byte count and hash match; a failed check leaves the partial for inspection.
+Pass the route id: `qwen4-35b-a3b` (37,142,186,528 bytes) or `nanbeige43-33b`
+(20,788,825,216):
 
 ```sh
-(
-  set -eu
-  dir="$HOME/.local/share/local-models/nanbeige43-33b"
-  base='https://huggingface.co/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF/resolve/9beb68421fdf7be095093a6888325fa2c83ddd38'
-  name='Nanbeige_Nanbeige4.3-33B-Q4_K_M.gguf'
-  size=20788825216
-  sha=2cef79855ca47ee6571e166db32a07089e34f3cf78e0397b262d124ddb814c37
-  mkdir -p "$dir"
-  final="$dir/$name" part="$dir/$name.part"
-  [ -e "$final" ] && { echo "already present: $final"; exit 0; }
-  curl --fail --location --retry 3 --continue-at - --output "$part" "$base/$name"
-  [ "$(wc -c < "$part" | tr -d ' ')" = "$size" ] || { echo "size mismatch: $part" >&2; exit 1; }
-  [ "$(shasum -a 256 "$part" | cut -d' ' -f1)" = "$sha" ] || { echo "sha mismatch: $part" >&2; exit 1; }
-  mv -n "$part" "$final"
-)
+python3 - qwen4-35b-a3b <<'PY'
+import hashlib, json, os, subprocess, sys
+src = subprocess.check_output(["chezmoi", "source-path"], text=True).strip()
+m = next(x for x in json.load(open(src + "/.chezmoidata/local_models.json"))["localModels"]["additions"] if x["id"] == sys.argv[1])
+d = os.path.expanduser("~/" + m["directory"]); os.makedirs(d, exist_ok=True)
+base = "https://huggingface.co/%s/resolve/%s/" % (m["repo"], m["revision"])
+for f in m["files"]:
+    final = os.path.join(d, f["name"]); part = final + ".part"
+    if os.path.exists(final): print("present", f["name"]); continue
+    subprocess.run(["curl", "--fail", "--location", "--retry", "3", "--continue-at", "-", "--output", part, base + f.get("path", f["name"])], check=True)
+    h = hashlib.sha256()
+    with open(part, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 24), b""): h.update(chunk)
+    if os.path.getsize(part) != f["size"] or h.hexdigest() != f["sha256"]: sys.exit("mismatch: " + part)
+    os.rename(part, final); print("ok", f["name"])
+PY
 ```
 
 ## Verify

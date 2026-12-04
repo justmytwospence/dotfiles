@@ -29,9 +29,9 @@
     "openai/gpt-6.2-astra",
     "openai/gpt-6.1-terra",
     "openai/gpt-6.2-sol",
-    "mtplx/mtplx-qwen38-27b-optimized-speed",
     "mtplx/mtplx-inkling-2-mini-optimized-speed",
-    "local-gguf/nanbeige43-33b"
+    "local-gguf/nanbeige43-33b",
+    "local-gguf/qwen4-35b-a3b"
   ],
   "theme": "light/dark",
   "tuiMode": "fullscreen",

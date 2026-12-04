@@ -207,15 +207,6 @@
         "headers": { "x-mtplx-client": "opencode" }
       },
       "models": {
-        "mtplx-qwen38-27b-optimized-speed": {
-          "name": "Qwen3.8 27B (MTPLX, local)",
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true,
-          "attachment": true,
-          "limit": { "context": 131072, "output": 32768 },
-          "modalities": { "input": ["text", "image"], "output": ["text"] }
-        },
         "mtplx-inkling-2-mini-optimized-speed": {
           "name": "Inkling 2 Mini (MTPLX, local)",
           "reasoning": true,
@@ -245,6 +236,15 @@
           "attachment": false,
           "limit": { "context": 131072, "output": 32768 },
           "modalities": { "input": ["text"], "output": ["text"] }
+        },
+        "qwen4-35b-a3b": {
+          "name": "Qwen4 35B-A3B Q4 (local)",
+          "reasoning": true,
+          "tool_call": true,
+          "temperature": true,
+          "attachment": true,
+          "limit": { "context": 262144, "output": 65536 },
+          "modalities": { "input": ["text", "image"], "output": ["text"] }
         }
       }
     }

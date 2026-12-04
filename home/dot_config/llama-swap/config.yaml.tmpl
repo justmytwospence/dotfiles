@@ -20,20 +20,9 @@ globalConcurrencyLimit: 1
 unloadTimeout: 20  # mtplx flushes its session cache on SIGTERM
 
 models:
-  "mtplx-qwen38-27b-optimized-speed":
-    name: "Qwen3.8 27B (MTPLX)"
-    # The model id is MTPLX's served id for this pack, so no useModelName.
-    # Default profile resolves to Turbo for this pack, same as `mtplx start`.
-    cmd: |
-      /opt/homebrew/bin/mtplx serve
-        --model Youssofal/Qwen3.8-27B-MTPLX-Optimized-Speed
-        --host 127.0.0.1 --port ${PORT}
-    checkEndpoint: /health
-    ttl: 900
-
   "mtplx-inkling-2-mini-optimized-speed":
     name: "Inkling 2 Mini (MTPLX)"
-    # Served id of this pack, as above. The pack would admit 700K tokens on
+    # The model id is MTPLX's served id for this pack, so no useModelName. The pack would admit 700K tokens on
     # this Mac; 256K keeps prefill and memory within reason.
     cmd: |
       /opt/homebrew/bin/mtplx serve
@@ -58,7 +47,7 @@ models:
         --reasoning-effort {{ .settings.reasoningEffort }}
 {{- end }}
 {{- else if eq .runtime "llama.cpp" }}
-      /opt/homebrew/bin/llama-server
+      {{ joinPath $.chezmoi.homeDir ".local/opt/llama.cpp/llama-server" }}
         --model {{ joinPath $.chezmoi.homeDir .directory .settings.modelFile | quote }}
 {{- if hasKey .settings "mmprojFile" }}
         --mmproj {{ joinPath $.chezmoi.homeDir .directory .settings.mmprojFile | quote }}
@@ -69,6 +58,12 @@ models:
         -b {{ .settings.batchSize }} -ub {{ .settings.microBatchSize }} --cache-type-k {{ .settings.cacheTypeK }} --cache-type-v {{ .settings.cacheTypeV }}
 {{- if hasKey .settings "specType" }}
         --spec-type {{ .settings.specType }}
+{{- end }}
+{{- if hasKey .settings "specDraftMax" }}
+        --spec-draft-n-max {{ .settings.specDraftMax }}
+{{- end }}
+{{- if hasKey .settings "loadMode" }}
+        --load-mode {{ .settings.loadMode }} --lazy-mode {{ .settings.lazyMode }} -ot {{ .settings.overrideTensor | quote }}
 {{- end }}
         --jinja --reasoning-format {{ .settings.reasoningFormat }} --reasoning {{ .settings.reasoning }}
         --temp {{ .settings.temperature }} --top-p {{ .settings.topP }}

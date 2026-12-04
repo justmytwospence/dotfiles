@@ -241,9 +241,9 @@ uv 'ruff'
   brew 'gdal'  # geospatial toolkit; surfaced as a leaf when postgis went
   brew 'helm'
   brew 'kubeconform'
-  brew 'llama.cpp'  # headless GGUF engine (llama-server); same files run on the NUC
+  brew 'llama.cpp'  # GGUF CLI tools; llama-swap runs the pinned release in ~/.local/opt/llama.cpp
   brew 'macmon'  # sudoless Apple Silicon GPU/power/memory monitor, for watching local LLMs
-  # MLX server that runs Qwen 3.x's built-in MTP heads as exact speculative
+  # MLX server that runs models' built-in MTP heads as exact speculative
   # decoding, ~2-3x plain decode; OpenAI+Anthropic API on :8000 (pi provider
   # `mtplx` in models.json). Never `mtplx start pi` / let its app sync pi: it
   # rewrites ~/.pi/agent/models.json, which chezmoi owns.

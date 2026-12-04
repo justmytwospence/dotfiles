@@ -13,11 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CHEZMOI = shutil.which("chezmoi")
 LLAMA_SWAP = shutil.which("llama-swap")
 NANBEIGE = "nanbeige43-33b"
-SPEED = "mtplx-qwen38-27b-optimized-speed"
+QWEN4 = "qwen4-35b-a3b"
 INKLING = "mtplx-inkling-2-mini-optimized-speed"
-ROUTES = {NANBEIGE, SPEED, INKLING}
-# Routes retired 2026-11-21; they must not come back by accident.
-RETIRED = {"mtplx-qwen38-27b-optimized-quality", "mtplx-qwen36-35b-a3b-optimized-speed", "nemotron35-bolt-metal", "qwen3.8-27b"}
+ROUTES = {NANBEIGE, QWEN4, INKLING}
+# Retired routes (2026-11-21, 2026-12-04); they must not come back by accident.
+RETIRED = {"mtplx-qwen38-27b-optimized-quality", "mtplx-qwen36-35b-a3b-optimized-speed", "nemotron35-bolt-metal", "qwen3.8-27b", "mtplx-qwen38-27b-optimized-speed"}
 
 
 def manifest():
@@ -49,19 +49,35 @@ def option(args, key):
 
 class Manifest(unittest.TestCase):
     def test_pinned_inventories(self):
-        entries = manifest()
-        self.assertEqual([m["id"] for m in entries], [NANBEIGE])
-        model = entries[0]
+        entries = {m["id"]: m for m in manifest()}
+        self.assertEqual(list(entries), [NANBEIGE, QWEN4])
+        for model in entries.values():
+            self.assertFalse(Path(model["directory"]).is_absolute())
+            self.assertNotIn("..", Path(model["directory"]).parts)
+            self.assertEqual(sum(f["size"] for f in model["files"]), model["downloadBytes"])
+            self.assertTrue(all(re.fullmatch(r"[0-9a-f]{64}", f["sha256"]) for f in model["files"]))
+            self.assertIn(model["settings"]["modelFile"], {f["name"] for f in model["files"]})
+        model = entries[NANBEIGE]
         self.assertEqual((model["provider"], model["runtime"], model["input"], model["repo"], model["revision"], model["downloadBytes"]),
                          ("local-gguf", "llama.cpp", ["text"], "bartowski/Nanbeige_Nanbeige4.3-33B-GGUF", "9beb68421fdf7be095093a6888325fa2c83ddd38", 20788825216))
         self.assertEqual((model["contextWindow"], model["maxTokens"]), (131072, 32768))
-        self.assertFalse(Path(model["directory"]).is_absolute())
-        self.assertNotIn("..", Path(model["directory"]).parts)
         self.assertEqual({f["name"]: (f["size"], f["sha256"]) for f in model["files"]}, {
             "Nanbeige_Nanbeige4.3-33B-Q4_K_M.gguf": (20788825216, "2cef79855ca47ee6571e166db32a07089e34f3cf78e0397b262d124ddb814c37"),
         })
-        self.assertEqual(sum(f["size"] for f in model["files"]), model["downloadBytes"])
         self.assertNotIn("mmprojFile", model["settings"])
+        model = entries[QWEN4]
+        self.assertEqual((model["provider"], model["runtime"], model["input"], model["repo"], model["revision"], model["downloadBytes"]),
+                         ("local-gguf", "llama.cpp", ["text", "image"], "unsloth/Qwen4-35B-A3B-GGUF", "85a51187d937d87d799be9a10fa30732ee31432c", 37142186528))
+        self.assertEqual((model["contextWindow"], model["maxTokens"]), (262144, 65536))
+        self.assertEqual({f["name"]: (f["size"], f["sha256"]) for f in model["files"]}, {
+            "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": (24719106144, "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8"),
+            "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf": (11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"),
+            "mmproj-BF16.gguf": (902822144, "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"),
+        })
+        # llama.cpp loads the second shard (the n-gram table) itself; it is read
+        # from SSD on demand rather than held in memory.
+        self.assertEqual(model["settings"]["modelFile"], "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf")
+        self.assertEqual(model["settings"]["mmprojFile"], "mmproj-BF16.gguf")
 
 
 @unittest.skipUnless(CHEZMOI, "chezmoi is not installed")
@@ -90,8 +106,6 @@ class RenderedModels(unittest.TestCase):
             self.assertRegex(config, rf"(?m)^{key}:\s*{value}(?:\s|$)")
         routes = route_blocks(config)
         self.assertEqual(set(routes), ROUTES)
-        self.assertEqual(route_args(routes[SPEED]), ["/opt/homebrew/bin/mtplx", "serve", "--model", "Youssofal/Qwen3.8-27B-MTPLX-Optimized-Speed", "--host", "127.0.0.1", "--port", "${PORT}"])
-        self.assertNotIn("MTPLX_MANAGED_CLIENT_CONTROLS", routes[SPEED])
         self.assertEqual(route_args(routes[INKLING]), ["/opt/homebrew/bin/mtplx", "serve", "--model", "Youssofal/Inkling-2-Mini-MTPLX-Optimized-Speed", "--host", "127.0.0.1", "--port", "${PORT}", "--context-window", "262144", "--max-tokens", "32768"])
         self.assertNotIn("lmstudio", config)
         for model in manifest():
@@ -103,7 +117,10 @@ class RenderedModels(unittest.TestCase):
                 self.assertEqual(option(args, "--host"), "127.0.0.1")
                 self.assertEqual(option(args, "--port"), "${PORT}")
                 self.assertNotIn("--allow-swap", args)
-                self.assertFalse(any(re.search(r"(?:force|fan|allow-swap|cpu-moe|draft|speculative)", arg, re.I) for arg in args if arg.startswith("-")))
+                # The only speculation is draft-free (n-gram) or the model's own MTP head:
+                # never a second draft model.
+                self.assertFalse(any(re.search(r"(?:force|fan|allow-swap|cpu-moe|model-draft|speculative)", arg, re.I) for arg in args if arg.startswith("-")))
+                self.assertNotIn("-md", args)
                 directory = self.home / model["directory"]
                 settings = model["settings"]
                 if model["runtime"] == "mtplx":
@@ -113,10 +130,17 @@ class RenderedModels(unittest.TestCase):
                         pairs["--reasoning-effort"] = settings["reasoningEffort"]
                     self.assertIn("--no-stats-footer", args)
                 else:
-                    self.assertEqual(args[0], "/opt/homebrew/bin/llama-server")
+                    self.assertEqual(args[0], str(self.home / ".local/opt/llama.cpp/llama-server"))
                     pairs = {"--model": str(directory / settings["modelFile"]), "--alias": model["id"], "-ngl": settings["gpuLayers"], "-fa": settings["flashAttention"], "-c": model["contextWindow"], "--n-predict": model["maxTokens"], "-np": settings["parallel"], "-b": settings["batchSize"], "-ub": settings["microBatchSize"], "--cache-type-k": settings["cacheTypeK"], "--cache-type-v": settings["cacheTypeV"], "--reasoning-format": settings["reasoningFormat"], "--temp": settings["temperature"], "--top-p": settings["topP"], "--top-k": settings["topK"], "--min-p": settings["minP"], "--repeat-penalty": settings["repeatPenalty"], "--spec-type": settings["specType"]}
-                    # Draft-free n-gram speculation only: no second model to load.
-                    self.assertTrue(settings["specType"].startswith("ngram-"))
+                    self.assertTrue(settings["specType"].startswith("ngram-") or settings["specType"] == "draft-mtp")
+                    if settings["specType"] == "draft-mtp":
+                        pairs["--spec-draft-n-max"] = settings["specDraftMax"]
+                    else:
+                        self.assertNotIn("--spec-draft-n-max", args)
+                    if "loadMode" in settings:
+                        pairs.update({"--load-mode": settings["loadMode"], "--lazy-mode": settings["lazyMode"], "-ot": settings["overrideTensor"]})
+                    else:
+                        self.assertNotIn("-ot", args)
                     self.assertIn("--jinja", args)
                     self.assertIn("--no-context-shift", args)
                     # Thinking defaults come from --reasoning; --chat-template-kwargs'
@@ -146,7 +170,6 @@ class RenderedModels(unittest.TestCase):
         raw = self.render("dot_config/opencode/opencode.jsonc.tmpl")
         oc = json.loads("\n".join(line for line in raw.splitlines() if not line.lstrip().startswith("//")))["provider"]
         entries = manifest() + [
-            {"id": SPEED, "provider": "mtplx", "name": "Qwen3.8 27B (MTPLX, local)", "contextWindow": 131072, "maxTokens": 32768, "input": ["text", "image"]},
             {"id": INKLING, "provider": "mtplx", "name": "Inkling 2 Mini (MTPLX, local)", "contextWindow": 262144, "maxTokens": 32768, "input": ["text", "image"]},
         ]
         for m in entries:
@@ -168,7 +191,7 @@ class RenderedModels(unittest.TestCase):
         self.assertNotIn("lmstudio", oc)
         listed = {x["id"] for prov in pi.values() for x in prov.get("models", [])} | {k for prov in oc.values() for k in prov.get("models", {})}
         self.assertFalse(listed & RETIRED)
-        self.assertEqual({x["id"] for x in pi["mtplx"]["models"]}, {SPEED, INKLING})
+        self.assertEqual({x["id"] for x in pi["mtplx"]["models"]}, {INKLING})
         nanbeige = next(x for x in pi["local-gguf"]["models"] if x["id"] == NANBEIGE)
         self.assertEqual(nanbeige["thinkingLevelMap"]["medium"], "medium")
         for level in ("minimal", "low", "high", "xhigh", "max"):
@@ -178,13 +201,22 @@ class RenderedModels(unittest.TestCase):
             self.assertFalse(compat[key])
         self.assertEqual((compat["maxTokensField"], compat["thinkingFormat"]), ("max_tokens", "chat-template"))
         self.assertEqual(compat["chatTemplateKwargs"], {"enable_thinking": {"$var": "thinking.enabled"}})
-        settings = manifest()[0]["settings"]
-        self.assertEqual(nanbeige["samplingParams"], {"temperature": settings["temperature"], "top_p": settings["topP"], "top_k": settings["topK"], "min_p": settings["minP"]})
+        for m in manifest():
+            s = m["settings"]
+            p = next(x for x in pi["local-gguf"]["models"] if x["id"] == m["id"])
+            self.assertEqual(p["samplingParams"], {"temperature": s["temperature"], "top_p": s["topP"], "top_k": s["topK"], "min_p": s["minP"]})
+        # Qwen4 takes graded effort through its template's reasoning_effort kwarg;
+        # pi's medium is hidden and clamps up to high, the model's default. The
+        # template rejects enable_thinking=true (llama-server's --reasoning on)
+        # with reasoning_effort=off, so both travel together.
+        qwen4 = next(x for x in pi["local-gguf"]["models"] if x["id"] == QWEN4)
+        self.assertEqual(qwen4["compat"], {"chatTemplateKwargs": {"enable_thinking": {"$var": "thinking.enabled"}, "reasoning_effort": {"$var": "thinking.effort"}, "preserve_thinking": True}})
+        self.assertEqual(qwen4["thinkingLevelMap"], {"off": "off", "minimal": None, "low": "low", "medium": None, "high": "high", "xhigh": "xhigh", "max": None})
 
     def test_enabled_models_and_baseline_load(self):
         settings = json.loads((ROOT / "private_dot_pi/private_agent/settings.managed.json").read_text())
         self.assertEqual((settings["defaultProvider"], settings["defaultModel"], settings["defaultThinkingLevel"]), ("anthropic", "claude-opus-5-5", "medium"))
-        expected = {"anthropic/claude-opus-5-5", "openai/gpt-6.2-astra", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "mtplx/" + SPEED, "mtplx/" + INKLING}
+        expected = {"anthropic/claude-opus-5-5", "openai/gpt-6.2-astra", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "mtplx/" + INKLING}
         expected.update(m["provider"] + "/" + m["id"] for m in manifest())
         self.assertTrue(expected <= set(settings["enabledModels"]))
         selectors = settings["_enabledModelFamilies"]
@@ -205,11 +237,26 @@ class RenderedModels(unittest.TestCase):
         self.assertFalse((ROOT / "dot_config/llama-swap/executable_lmstudio-hold").exists())
         remove = (ROOT / ".chezmoiremove").read_text().splitlines()
         self.assertIn(".config/llama-swap/lmstudio-hold", remove)
+        self.assertIn(".lmstudio/models/Youssofal/Qwen3.8-27B-MTPLX-Optimized-Speed", remove)
+        # Every GGUF file is linked into LM Studio from the one copy llama-swap serves.
+        for model in manifest():
+            linked = {p.name.removeprefix("symlink_").removesuffix(".tmpl"): p.read_text().strip() for p in (ROOT / "dot_lmstudio/models" / model["repo"]).iterdir()}
+            self.assertEqual(linked, {f["name"]: "{{ .chezmoi.homeDir }}/" + model["directory"] + "/" + f["name"] for f in model["files"]})
 
     def test_non_pro_hosts_do_not_provision_models(self):
         for host in ("mac-pro", "mac-air", "nuc", "agentbox-box"):
             with self.subTest(host=host):
                 self.configure(host)
+                externals = self.render(".chezmoiexternal.toml.tmpl")
+                pin = json.loads((ROOT / ".chezmoidata/local_models.json").read_text())["localModels"]["llamaCpp"]
+                if host == "mac-pro":
+                    url = "https://github.com/ggml-org/llama.cpp/releases/download/%s/llama-%s-bin-macos-arm64.tar.gz" % (pin["tag"], pin["tag"])
+                    block = externals.split('[".local/opt/llama.cpp"]', 1)[1].split("\n\n", 1)[0]
+                    self.assertIn('url = "%s"' % url, block)
+                    self.assertIn('checksum.sha256 = "%s"' % pin["sha256"], block)
+                    self.assertIn("stripComponents = 1", block)
+                else:
+                    self.assertNotIn(".local/opt/llama.cpp", externals)
                 ignore = self.render(".chezmoiignore").splitlines()
                 for target in (".config/llama-swap", "Library/LaunchAgents/com.spencerboucher.llama-swap.plist"):
                     if host != "mac-pro":
