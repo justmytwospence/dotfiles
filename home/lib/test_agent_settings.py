@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -231,9 +232,18 @@ class PiConfigFiles(unittest.TestCase):
         retired = {"npm:pi-btw", "npm:pi-vim", "npm:@saadjs/pi-stash",
                    "npm:pi-sticky-last-prompt", "npm:pi-cc-extensions", "npm:@juicesharp/rpiv-todo"}
         self.assertFalse(retired.intersection(sources))
-        self.assertIn("npm:pi-autoresearch", sources)
-        for source in ("npm:@gotgenes/pi-anthropic-auth", "npm:pi-web-access"):
-            self.assertIn(source, sources)
+        names = {re.sub(r"(?<=.)@[^@]*$", "", s) for s in sources}
+        for name in ("npm:pi-autoresearch", "npm:@gotgenes/pi-anthropic-auth", "npm:pi-web-access"):
+            self.assertIn(name, names)
+
+    def test_npm_packages_are_pinned(self):
+        # Converge never upgrades an unpinned npm package, so each machine would keep
+        # whatever version it first installed.
+        settings = json.loads((AGENT / "settings.managed.json").read_text())
+        sources = [p if isinstance(p, str) else p["source"] for p in settings["packages"]]
+        for source in sources:
+            if source.startswith("npm:"):
+                self.assertRegex(source, r"^npm:@?[^@]+@\d+\.\d+\.\d+$", source)
         self.assertIn("**/*.managed.json", (ROOT / ".chezmoiignore").read_text())
 
     def test_plan_defaults_do_not_seed_google_scouts(self):

@@ -149,7 +149,11 @@ publish by updating the suite spec; sessions then reload themselves). Reference:
 pi packages from npm, also in `settings.managed.json` (pi installs them through
 `npm-cooldown`, so the seven-day hold applies; the suite never vendors them). pi
 identifies a package by npm name or git URL, not by what it contains, so an npm copy
-beside a suite copy of the same extension loads twice. Three stay dependencies:
+beside a suite copy of the same extension loads twice. Every npm entry is pinned to an
+exact version (`npm:<pkg>@<version>`; `test_npm_packages_are_pinned` enforces it):
+converge installs a pin but never upgrades an unpinned package, so without one each
+machine would keep whatever it first installed. Upgrade by bumping the pin. Three stay
+dependencies:
 
 - `@gotgenes/pi-anthropic-auth`: Claude through the Pro/Max subscription ([agents.md](agents.md)).
 - `pi-web-access`: web search and fetch; pi-plan-mode's planners also reach it by path (`pi-plan-mode.managed.json`).
