@@ -464,9 +464,9 @@ class AgyConfig(unittest.TestCase):
         self.assertIs(mac_out["mcpServers"]["cloudflare"]["disabled"], True)
         self.assertEqual(mac_out["mcpServers"]["cloudflare"]["timeoutSeconds"], 600)
         # Authelia servers carry oauth.clientId without callbackPort or scope.
-        self.assertEqual(mac_out["mcpServers"]["obsidian"], {
-            "serverUrl": "https://obsidian.mcp.spencerboucher.com/mcp",
-            "oauth": {"clientId": "obsidian-mcp"},
+        self.assertEqual(mac_out["mcpServers"]["paperless"], {
+            "serverUrl": "https://paperless.mcp.spencerboucher.com/mcp",
+            "oauth": {"clientId": "paperless-mcp"},
         })
         self.assertEqual(a.merge_agy_mcp(copy.deepcopy(mac_out), mac_servers), mac_out)
         # On NUC, telebrowser is present.

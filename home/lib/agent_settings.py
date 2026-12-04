@@ -437,7 +437,7 @@ MCP_SOURCE = "dot_config/mcp/mcp.managed.json"
 # Shared servers that were removed from mcp.managed.json: the merges delete them from the
 # live Claude Code and Codex files (pi's and opencode's files are rendered whole). Dropping
 # a name from mcp.managed.json alone would leave it behind as unmanaged state.
-RETIRED_MCP = ("chrome-devtools",)
+RETIRED_MCP = ("chrome-devtools", "obsidian")  # obsidian: 2026-12-04
 
 
 def current_host():
