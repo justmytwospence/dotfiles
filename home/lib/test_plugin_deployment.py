@@ -1165,6 +1165,20 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
                 self.assertEqual(result.stdout, "")
                 self.assertEqual(path.read_text(), original)
 
+    def test_lazy_vim_pencil_checkout_retired(self):
+        script = self.converge()
+        start = script.index("# 2026-12-05: lazy.nvim's vim-pencil checkout")
+        end = script.index("\nreturn 0\n", start)
+        step = 'gone() { echo "retired: $*"; }\nf() {\n' + script[start:end] + "\n}\nf"
+        checkout = self.home / ".local/share/nvim/lazy/vim-pencil"
+        (checkout / "plugin").mkdir(parents=True)
+        result = self.run_script(step)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), f"retired: {checkout}")
+        self.assertFalse(checkout.exists())
+        result = self.run_script(step)
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+
     def retire_corepack_pnpm(self):
         script = self.converge()
         start = script.index("# 2026-11-23: corepack's pnpm and pnpx shims")

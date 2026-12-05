@@ -5,7 +5,7 @@ vim.opt.rtp:append(vim.fn.expand("~/.vim/after"))
 -- Source shared vim config
 vim.cmd("source ~/.vimrc")
 
--- Bootstrap lazy.nvim (neovim-only plugins)
+-- Bootstrap lazy.nvim (neovim-only plugins; the shared ones are vim-plug's, from ~/.vimrc)
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not vim.uv.fs_stat(lazypath) then
   vim.fn.system({
@@ -30,8 +30,6 @@ require("lazy").setup({
     ft = { "markdown" },
     opts = {},
   },
-  -- Prose mode; ~/.vimrc configures it and calls pencil#init for markdown and text.
-  { "preservim/vim-pencil", commit = "6d70438a8886eaf933c38a7a43a61adb0a7815ed", lazy = false },
   {
     -- Distraction-free writing; plain Vim uses goyo.vim on the same key.
     "folke/zen-mode.nvim",
@@ -155,4 +153,8 @@ require("lazy").setup({
       })
     end,
   },
+}, {
+  -- Keep vim-plug's plugins (and ~/.vim) on the runtimepath: lazy.nvim's default reset
+  -- drops everything it did not install, so none of ~/.vimrc's plugins would load.
+  performance = { rtp = { reset = false } },
 })

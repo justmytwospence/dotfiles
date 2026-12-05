@@ -35,10 +35,11 @@ Plug 'vim-utils/vim-husk'
 
 Plug 'chaoren/vim-wordmotion'
 
-Plug 'chrisbra/csv.vim', {'for': 'csv'}
+" Not lazy-loaded: vim-plug would source its syntax file before its ftplugin.
+Plug 'chrisbra/csv.vim'
 let g:csv_autocmd_arrange = 1
 let g:csv_autocmd_arrange_size = 1024 * 1024
-let g:csv_hiGroup = 'CSVFocus'
+let g:csv_hiGroup = 'CursorColumn'
 let g:csv_highlight_column = 'y'
 
 Plug 'christoomey/vim-sort-motion'
@@ -46,7 +47,10 @@ let g:sort_motion_flags = 'iu'
 
 Plug 'chr4/nginx.vim'
 
-Plug 'davidhalter/jedi-vim', {'for': 'python'}
+" Vim only: Neovim has no Python provider (pynvim) here.
+if !has('nvim')
+  Plug 'davidhalter/jedi-vim', {'for': 'python'}
+endif
 let g:jedi#goto_assignments_command = '<LocalLeader>g'
 let g:jedi#goto_definitions_command = '<LocalLeader>d'
 let g:jedi#popup_on_dot = 0
@@ -106,10 +110,7 @@ Plug 'pangloss/vim-javascript', {'for': 'javascript'}
 let g:javascript_enable_domhtmlcss = 1
 
 " Prose mode: soft wrap, undo breaks at sentences, prose-aware motions.
-" Neovim loads it through lazy.nvim (nvim/init.lua), which resets vim-plug's runtimepath.
-if !has('nvim')
-  Plug 'preservim/vim-pencil'
-endif
+Plug 'preservim/vim-pencil'
 let g:pencil#wrapModeDefault = 'soft'
 let g:pencil#textwidth = 80
 nnoremap <Leader>p :PencilToggle<CR>
@@ -288,6 +289,8 @@ Plug 'chriskempson/vim-tomorrow-theme'
 
 Plug 'wellle/targets.vim'
 
+" vim-misc is vim-lua-ftplugin's dependency.
+Plug 'xolox/vim-misc'
 Plug 'xolox/vim-lua-ftplugin', {'for': 'lua'}
 
 call plug#end()

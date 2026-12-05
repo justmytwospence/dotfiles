@@ -599,6 +599,12 @@ for shim in "$HOME"/.nvm/versions/node/*/bin/pnpm "$HOME"/.nvm/versions/node/*/b
         *corepack/dist/*) rm -f "$shim" && gone "$shim" ;;
     esac
 done
+# 2026-12-05: lazy.nvim's vim-pencil checkout. Neovim now keeps vim-plug's runtimepath
+# (dot_config/nvim/init.lua), so pencil installs once, through vim-plug, for both editors.
+lazy_pencil="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/vim-pencil"
+if [ -d "$lazy_pencil" ]; then
+    rm -rf "$lazy_pencil" && gone "$lazy_pencil"
+fi
 return 0
 }
 run converge_retired
