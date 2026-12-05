@@ -30,6 +30,19 @@ require("lazy").setup({
     ft = { "markdown" },
     opts = {},
   },
+  -- Prose mode; ~/.vimrc configures it and calls pencil#init for markdown and text.
+  { "preservim/vim-pencil", commit = "6d70438a8886eaf933c38a7a43a61adb0a7815ed", lazy = false },
+  {
+    -- Distraction-free writing; plain Vim uses goyo.vim on the same key.
+    "folke/zen-mode.nvim",
+    commit = "8564ce6d29ec7554eb9df578efa882d33b3c23a7",
+    cmd = "ZenMode",
+    keys = { { "<Leader>z", "<Cmd>ZenMode<CR>", desc = "Zen mode" } },
+    opts = {
+      window = { width = 80, options = { number = false, relativenumber = false, cursorline = false, list = false } },
+      plugins = { twilight = { enabled = false } },
+    },
+  },
   { "coder/claudecode.nvim", dependencies = { "folke/snacks.nvim" }, opts = {} },
   { "folke/snacks.nvim", opts = { statuscolumn = { enabled = false } } },
   {

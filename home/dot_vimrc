@@ -76,6 +76,13 @@ let g:slime_target = 'tmux'
 
 Plug 'jremmen/vim-ripgrep'
 
+" Distraction-free writing; Neovim uses zen-mode.nvim (nvim/init.lua) on the same key.
+if !has('nvim')
+  Plug 'junegunn/goyo.vim', {'on': 'Goyo'}
+  let g:goyo_width = 80
+  nnoremap <Leader>z :Goyo<CR>
+endif
+
 Plug 'junegunn/vim-easy-align'
 nmap ga <Plug>(EasyAlign)
 vmap ga <Plug>(EasyAlign)
@@ -97,6 +104,15 @@ Plug 'mitsuhiko/vim-jinja'
 
 Plug 'pangloss/vim-javascript', {'for': 'javascript'}
 let g:javascript_enable_domhtmlcss = 1
+
+" Prose mode: soft wrap, undo breaks at sentences, prose-aware motions.
+" Neovim loads it through lazy.nvim (nvim/init.lua), which resets vim-plug's runtimepath.
+if !has('nvim')
+  Plug 'preservim/vim-pencil'
+endif
+let g:pencil#wrapModeDefault = 'soft'
+let g:pencil#textwidth = 80
+nnoremap <Leader>p :PencilToggle<CR>
 
 Plug 'qpkorr/vim-bufkill'
 
@@ -358,6 +374,7 @@ augroup autocommands
   autocmd BufNewFile,BufRead *.ipy set filetype=python
   autocmd BufNewFile,BufRead *.md set filetype=markdown
   autocmd FileType markdown setlocal nonumber norelativenumber
+  autocmd FileType markdown,text call pencil#init()
   if !has('nvim')
     autocmd FileType markdown let b:table_mode_corner = '|' | TableModeEnable
   endif
