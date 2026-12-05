@@ -1195,6 +1195,25 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
         result = self.run_script(step)
         self.assertEqual((result.returncode, result.stdout), (0, ""))
 
+    def test_lisp_scala_and_deprecated_vim_plugins_retired(self):
+        script = self.converge()
+        start = script.index("# 2026-12-05: Clojure and Scala plugins")
+        end = script.index("\nreturn 0\n", start)
+        step = 'gone() { echo "retired: $*"; }\nf() {\n' + script[start:end] + "\n}\nf"
+        plugins = self.home / ".vim/plugins"
+        for name in ("vim-oblique", "vim-sexp", "goyo.vim"):
+            (plugins / name / "plugin").mkdir(parents=True)
+        zen = self.home / ".local/share/nvim/lazy/zen-mode.nvim"
+        zen.mkdir(parents=True)
+        result = self.run_script(step)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(result.stdout.splitlines()),
+                         sorted(["retired: ~/.vim/plugins/vim-oblique", "retired: ~/.vim/plugins/vim-sexp", f"retired: {zen}"]))
+        self.assertEqual(sorted(p.name for p in plugins.iterdir()), ["goyo.vim"])
+        self.assertFalse(zen.exists())
+        result = self.run_script(step)
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+
     def retire_corepack_pnpm(self):
         script = self.converge()
         start = script.index("# 2026-11-23: corepack's pnpm and pnpx shims")

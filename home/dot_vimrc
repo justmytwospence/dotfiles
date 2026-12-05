@@ -47,8 +47,6 @@ let g:sort_motion_flags = 'iu'
 
 Plug 'chr4/nginx.vim'
 
-Plug 'derekwyatt/vim-scala'
-
 " Chezmoi owns this pinned archive, rather than vim-plug updating it.
 Plug '~/.vim/plugins/vim-table-mode'
 
@@ -57,32 +55,18 @@ Plug 'dzeban/vim-log-syntax'
 Plug 'exu/pgsql.vim'
 let g:sql_type_default = 'pgsql'
 
-Plug 'guns/vim-clojure-static', {'for': 'clojure'}
-
-Plug 'guns/vim-sexp', {'for': 'clojure'}
-
 Plug 'haya14busa/vim-asterisk'
 
 Plug 'jremmen/vim-ripgrep'
 
-" Distraction-free writing; Neovim uses zen-mode.nvim (nvim/init.lua) on the same key.
-if !has('nvim')
-  Plug 'junegunn/goyo.vim', {'on': 'Goyo'}
-  let g:goyo_width = 80
-  nnoremap <Leader>z :Goyo<CR>
-endif
+" Distraction-free writing.
+Plug 'junegunn/goyo.vim', {'on': 'Goyo'}
+let g:goyo_width = 80
+nnoremap <Leader>z :Goyo<CR>
 
 Plug 'junegunn/vim-easy-align'
 nmap ga <Plug>(EasyAlign)
 vmap ga <Plug>(EasyAlign)
-
-Plug 'junegunn/vim-oblique'
-let g:oblique#incsearch_highlight_all = 1
-let g:oblique#very_magic = 1
-
-Plug 'junegunn/vim-pseudocl'
-
-Plug 'kien/rainbow_parentheses.vim'
 
 Plug 'myusuf3/numbers.vim'
 let g:numbers_exclude = ['help', 'mail', 'qf', 'terminal', 'markdown']
@@ -141,8 +125,6 @@ Plug 'tpope/vim-jdaddy', {'for': 'json'}
 Plug 'tpope/vim-repeat'
 
 Plug 'tpope/vim-sensible'
-
-Plug 'tpope/vim-sexp-mappings-for-regular-people', {'for': 'clojure'}
 
 Plug 'tpope/vim-surround'
 

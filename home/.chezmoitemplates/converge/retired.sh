@@ -612,6 +612,18 @@ for plugin in jedi-vim vim-slime vim-lua-ftplugin vim-misc; do
         rm -rf "${HOME:?}/.vim/plugins/$plugin" && gone "~/.vim/plugins/$plugin"
     fi
 done
+# 2026-12-05: Clojure and Scala plugins and the deprecated vim-oblique (with its
+# vim-pseudocl) dropped from ~/.vimrc; zen-mode.nvim replaced by goyo.vim in Neovim.
+for plugin in vim-scala vim-clojure-static vim-sexp vim-sexp-mappings-for-regular-people \
+        rainbow_parentheses.vim vim-oblique vim-pseudocl; do
+    if [ -d "$HOME/.vim/plugins/$plugin" ]; then
+        rm -rf "${HOME:?}/.vim/plugins/$plugin" && gone "~/.vim/plugins/$plugin"
+    fi
+done
+lazy_zen="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/zen-mode.nvim"
+if [ -d "$lazy_zen" ]; then
+    rm -rf "$lazy_zen" && gone "$lazy_zen"
+fi
 return 0
 }
 run converge_retired
