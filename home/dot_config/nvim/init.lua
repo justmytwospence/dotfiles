@@ -30,6 +30,15 @@ require("lazy").setup({
     ft = { "markdown" },
     opts = {},
   },
+  {
+    -- Long-form prose: modes, focus, goals, readability, notes, speech, snapshots.
+    "justmytwospence/quire.nvim",
+    commit = "6a34f4471d7c7598039dc37fe23c35abab05cc7b",
+    ft = { "markdown", "text" },
+    cmd = "Quire",
+    keys = { { "<Leader>z", "<Cmd>Quire draft<CR>", desc = "Quire: draft mode" } },
+    opts = {},
+  },
   { "coder/claudecode.nvim", dependencies = { "folke/snacks.nvim" }, opts = {} },
   { "folke/snacks.nvim", opts = { statuscolumn = { enabled = false } } },
   {
@@ -132,7 +141,13 @@ require("lazy").setup({
           lualine_a = { "mode" },
           lualine_b = { git_summary, "diagnostics" },
           lualine_c = { "filename" },
-          lualine_x = { "encoding", "fileformat", "filetype" },
+          lualine_x = {
+            {
+              function() return require("quire").statusline() end,
+              cond = function() return package.loaded.quire ~= nil end,
+            },
+            "encoding", "fileformat", "filetype",
+          },
           lualine_y = { "progress" },
           lualine_z = { "location" },
         },
