@@ -605,6 +605,13 @@ lazy_pencil="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/vim-pencil"
 if [ -d "$lazy_pencil" ]; then
     rm -rf "$lazy_pencil" && gone "$lazy_pencil"
 fi
+# 2026-12-05: vim-plug checkouts for code-execution and IDE plugins dropped from ~/.vimrc
+# (jedi-vim, vim-slime, vim-lua-ftplugin and its vim-misc). vim-plug never removes them.
+for plugin in jedi-vim vim-slime vim-lua-ftplugin vim-misc; do
+    if [ -d "$HOME/.vim/plugins/$plugin" ]; then
+        rm -rf "${HOME:?}/.vim/plugins/$plugin" && gone "~/.vim/plugins/$plugin"
+    fi
+done
 return 0
 }
 run converge_retired

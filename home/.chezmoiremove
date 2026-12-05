@@ -28,3 +28,6 @@
 .config/opencode/antigravity.json
 # 2026-12-04: Qwen3.8 27B (MTPLX) retired; Qwen4 35B-A3B replaces it.
 .lmstudio/models/Youssofal/Qwen3.8-27B-MTPLX-Optimized-Speed
+# 2026-12-05: Vim files for plugins no longer installed (jedi autopep8 mapping, UltiSnips snippets).
+.vim/ftplugin/python.vim
+.vim/UltiSnips

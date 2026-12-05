@@ -47,17 +47,6 @@ let g:sort_motion_flags = 'iu'
 
 Plug 'chr4/nginx.vim'
 
-" Vim only: Neovim has no Python provider (pynvim) here.
-if !has('nvim')
-  Plug 'davidhalter/jedi-vim', {'for': 'python'}
-endif
-let g:jedi#goto_assignments_command = '<LocalLeader>g'
-let g:jedi#goto_definitions_command = '<LocalLeader>d'
-let g:jedi#popup_on_dot = 0
-let g:jedi#rename_command = '<LocalLeader>r'
-let g:jedi#usages_command = '<LocalLeader>n'
-let g:jedi#use_tabs_not_buffers = 0
-
 Plug 'derekwyatt/vim-scala'
 
 " Chezmoi owns this pinned archive, rather than vim-plug updating it.
@@ -73,10 +62,6 @@ Plug 'guns/vim-clojure-static', {'for': 'clojure'}
 Plug 'guns/vim-sexp', {'for': 'clojure'}
 
 Plug 'haya14busa/vim-asterisk'
-
-Plug 'jpalardy/vim-slime'
-let g:slime_python_ipython = 1
-let g:slime_target = 'tmux'
 
 Plug 'jremmen/vim-ripgrep'
 
@@ -288,10 +273,6 @@ Plug 'vim-scripts/restore_view.vim'
 Plug 'chriskempson/vim-tomorrow-theme'
 
 Plug 'wellle/targets.vim'
-
-" vim-misc is vim-lua-ftplugin's dependency.
-Plug 'xolox/vim-misc'
-Plug 'xolox/vim-lua-ftplugin', {'for': 'lua'}
 
 call plug#end()
 " Install any plugin listed above that is missing (vim-plug's own recipe); chezmoi

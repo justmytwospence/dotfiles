@@ -1179,6 +1179,22 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
         result = self.run_script(step)
         self.assertEqual((result.returncode, result.stdout), (0, ""))
 
+    def test_dropped_vim_plug_checkouts_retired(self):
+        script = self.converge()
+        start = script.index("# 2026-12-05: vim-plug checkouts for code-execution")
+        end = script.index("\nreturn 0\n", start)
+        step = 'gone() { echo "retired: $*"; }\nf() {\n' + script[start:end] + "\n}\nf"
+        plugins = self.home / ".vim/plugins"
+        for name in ("jedi-vim", "vim-misc", "vim-pencil"):
+            (plugins / name / "plugin").mkdir(parents=True)
+        result = self.run_script(step)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(result.stdout.splitlines()),
+                         ["retired: ~/.vim/plugins/jedi-vim", "retired: ~/.vim/plugins/vim-misc"])
+        self.assertEqual(sorted(p.name for p in plugins.iterdir()), ["vim-pencil"])
+        result = self.run_script(step)
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+
     def retire_corepack_pnpm(self):
         script = self.converge()
         start = script.index("# 2026-11-23: corepack's pnpm and pnpx shims")
