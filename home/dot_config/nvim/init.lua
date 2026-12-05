@@ -33,10 +33,10 @@ require("lazy").setup({
   {
     -- Long-form prose: modes, focus, goals, readability, notes, speech, snapshots.
     "justmytwospence/quire.nvim",
-    commit = "a60f9a572cd19e2f86ce3faf0c03475bcbeca629",
+    commit = "91493e71f3e02d96b466d37cf3823627bacee1b4",
     ft = { "markdown", "text" },
     cmd = "Quire",
-    keys = { { "<Leader>z", "<Cmd>Quire draft<CR>", desc = "Quire: draft mode" } },
+    keys = { { "<Leader>z", "<Cmd>Quire page<CR>", desc = "Quire: writing page" } },
     opts = {},
   },
   { "coder/claudecode.nvim", dependencies = { "folke/snacks.nvim" }, opts = {} },
