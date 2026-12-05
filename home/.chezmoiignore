@@ -16,6 +16,9 @@ lib
 .local/share/plugins/**/.claude-plugin/types
 .local/share/plugins/**/.claude-plugin/types/**
 .local/share/plugins/claude-code-playground/claude-code/mods/token-weather/tsconfig.json
+# vim-plug runs :helptags on every plugin it installs or updates, including this pinned
+# external; leave the generated index out of exact ownership.
+.vim/plugins/vim-table-mode/doc/tags
 
 {{ if not $mac -}}
 # macOS only
