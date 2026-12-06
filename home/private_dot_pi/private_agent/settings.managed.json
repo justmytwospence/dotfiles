@@ -9,7 +9,7 @@
     "npm:@gotgenes/pi-anthropic-auth@3.6.0",
     "npm:pi-web-access@0.48.0",
     "npm:pi-muse-bridge@0.3.0",
-    "git:github.com/justmytwospence/pi-plugins@v0.1.140",
+    "git:github.com/justmytwospence/pi-plugins@v0.1.141",
     "npm:pi-marimo@0.11.0",
     {
       "source": "npm:pi-autoresearch@1.9.0",
