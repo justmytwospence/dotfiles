@@ -135,11 +135,26 @@ There is no setup step. Each Mac's listener keeps its own `aac` paired, plus the
 
 ## Project policy ownership
 
-Project permissions and directory grants belong to the owning repository, not
-chezmoi. Commit shared `.pi/tool-gate.json`, `.claude/settings.json`,
-`.codex/config.toml` and `.opencode/opencode.jsonc` there, preserving unrelated
+Chezmoi owns no project's policy. Where harnesses read a project file that
+others read too, the owning repository commits it: `.claude/settings.json`,
+`.codex/config.toml` and `.opencode/opencode.jsonc`, preserving unrelated
 settings and MCP configuration. There is no directory-grant exception to this
 ownership rule and no ongoing repository-name inventory in dotfiles.
+
+Pi is different: only Pi reads its per-project plugin settings, so they live in
+`~/.pi/agent/projects/home/<main checkout path under ~>/` (`tool-gate.json`,
+`tool-gate-rules.md`, `issues.json`, `pi-ship.json` and the other plugins'
+`<name>.json`), machine-local, not in the repository and not in chezmoi (this
+repository is public; those files name private paths and approval rules). The
+key is the main checkout's path, so every worktree, the Macs, the NUC and boxes
+agree on it; the files themselves are per machine. The pi-plugins guide
+"Project settings" has the layout. pi-tool-gate holds the agent's own writes to
+this tree and to `~/.pi/agent/tool-gate.json`, so a session cannot loosen its
+gate. The 2026-12-07 `retired` step runs `home/lib/migrate_pi_project_config.py`,
+which merges what immediate `~/Projects/*` checkouts still carry (`.pi/`,
+`.agents/` and `tool-gate.local.json` files) into that tree and deletes the
+repository copies Git does not track; tracked copies stay until the repository
+commits their removal. A second apply changes nothing.
 
 Chezmoi owns generic defaults in `home/.chezmoidata/agent_dirs.json` and the
 global harness settings. Pi's directory guard is enabled on every host: the
@@ -150,16 +165,13 @@ sandbox; yolo explicitly bypasses ask rules. Native sandbox defaults remain
 limited to the existing `agentDirs.hosts`; this migration does not enable new
 native restrictions on other hosts.
 
-Pi loads shared policy from the active Git checkout root (`.agents/tool-gate.json`
-for compatibility, then `.pi/tool-gate.json`) and local approvals from the main
-checkout's `.pi/tool-gate.local.json`, including when launched in a subdirectory
-or linked worktree. Nested repositories remain separate. Directory read/write
-grants are additive. Global defaults select shared project saves and set
-`persistence.userWritable: false`: global persistent-save choices are unavailable;
-edit chezmoi source to change user rules. A project can explicitly select local
-persistence. Local files and Claude's `settings.local.json` stay ignored; shared
-policy files must not be globally ignored. A repository forbidding AI artifacts
-can keep an explicitly approved, Git-excluded local policy instead.
+Pi's user file `~/.pi/agent/tool-gate.json` is deployed from
+`home/private_dot_pi/private_agent/private_tool-gate.json.tmpl` with
+`persistence.userWritable: false`: global persistent-save choices are
+unavailable; edit chezmoi source to change user rules. Project saves go to the
+project's file under `~/.pi/agent/projects`. Claude's `settings.local.json`
+stays ignored; shared policy files for the other harnesses must not be globally
+ignored.
 
 Native path syntax differs:
 - Claude uses `Read(~/Projects/NAME/**)`, `permissions.additionalDirectories`
