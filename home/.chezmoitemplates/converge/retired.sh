@@ -12,6 +12,10 @@ gone() { echo "retired: $*"; }
 # machine before retiring covered generated files/grants; absent replacements stay.
 python3 -B {{ joinPath .chezmoi.sourceDir "lib/retire_project_policy.py" | quote }} || return 1
 
+# 2026-12-07: Pi per-project plugin settings moved out of repositories into the machine-local
+# ~/.pi/agent/projects. Merge what immediate ~/Projects checkouts still carry; tracked files stay.
+python3 -B {{ joinPath .chezmoi.sourceDir "lib/migrate_pi_project_config.py" | quote }} || return 1
+
 # beads (bd): dropped for the harnesses' own task tools. Projects that still
 # carry a .beads/ directory keep their data; only the CLI and its telemetry go.
 if command -v brew >/dev/null 2>&1 && brew list --formula beads >/dev/null 2>&1; then
