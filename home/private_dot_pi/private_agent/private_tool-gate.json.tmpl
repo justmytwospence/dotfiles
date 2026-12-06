@@ -1,7 +1,7 @@
-{{- /* Generic Pi boundaries on every host; shared project grants/rules belong to each repository's .pi/tool-gate.json, not chezmoi. Native harness host policy remains separate. */ -}}
+{{- /* Generic Pi boundaries on every host; per-project policy is machine-local in ~/.pi/agent/projects, never chezmoi or the repository. Native harness host policy remains separate. */ -}}
 {
   "approvalShortcut": "ctrl+y",
-  "persistence": {"project": "shared", "userWritable": false},
+  "persistence": {"userWritable": false},
   "directories": {
     "enabled": true,
     "private": {{ .agentDirs.private | toJson }},

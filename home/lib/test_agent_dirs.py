@@ -431,11 +431,11 @@ class Templates(unittest.TestCase):
                     config.write_text('[data]\nhost = "%s"\nrole = "pro"\nextras = ""\n' % host)
                     out = subprocess.check_output([
                         "chezmoi", "--config", str(config), "--source", str(ROOT),
-                        "execute-template", "--file", str(ROOT / "dot_config/agents/tool-gate.json.tmpl"),
+                        "execute-template", "--file", str(ROOT / "private_dot_pi/private_agent/private_tool-gate.json.tmpl"),
                     ], text=True)
                     rendered = json.loads(out)
                     self.assertNotIn("modes", rendered)
-                    self.assertEqual(rendered["persistence"], {"project": "shared", "userWritable": False})
+                    self.assertEqual(rendered["persistence"], {"userWritable": False})
                     directories = rendered["directories"]
                     self.assertTrue(directories["enabled"])
                     self.assertEqual(directories["private"], policy["private"])

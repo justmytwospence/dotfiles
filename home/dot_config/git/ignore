@@ -50,9 +50,6 @@ tramp
 # --- Claude Code (per-machine local settings) ---
 **/.claude/settings.local.json
 
-# --- Pi machine-local approvals (shared policy belongs in the repo) ---
-.pi/tool-gate.local.json
-
 # --- git worktrees ---
 # Linked checkouts nested in their project; see ~/.agents/AGENTS.md "Worktrees".
 /.worktrees/

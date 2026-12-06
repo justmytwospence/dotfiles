@@ -31,3 +31,7 @@
 # 2026-12-05: Vim files for plugins no longer installed (jedi autopep8 mapping, UltiSnips snippets).
 .vim/ftplugin/python.vim
 .vim/UltiSnips
+# 2026-12-07: Pi-only settings moved from ~/.config/agents to ~/.pi/agent.
+.config/agents/tool-gate.json
+.config/agents/tool-gate-rules.md
+.config/agents/prose-width.json
