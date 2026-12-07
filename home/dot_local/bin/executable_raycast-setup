@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Compare this Mac's Raycast with the reviewed setup in the dotfiles (docs/raycast.md).
+
+Raycast keeps installed extensions, their preferences, aliases, hotkeys and quicklinks in
+its own encrypted database, with no supported way to write them. This tool reads only what
+Raycast leaves in plain files (the extension manifests under ~/.config/raycast/extensions)
+and the setup chezmoi renders to ~/.config/raycast-setup, and says what is left to do by
+hand. It never writes Raycast's files.
+
+    raycast-setup [status]   installed vs. reviewed extensions, custom extension pins
+    raycast-setup checklist  aliases, preferences and sign-ins to set in Raycast
+    raycast-setup install    open Raycast's install page for the next missing extension
+    raycast-setup quicklinks open Import Quicklinks with this host's quicklinks file
+"""
+import json
+import os
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+SETUP = os.path.join(HOME, ".config/raycast-setup/setup.json")
+QUICKLINKS = os.path.join(HOME, ".config/raycast-setup/quicklinks.json")
+EXTENSIONS = os.path.join(HOME, ".config/raycast/extensions")
+STAMPS = os.path.join(HOME, ".local/state/raycast-extensions")
+SCRIPTS = os.path.join(HOME, "raycast-scripts")
+
+
+def load_setup():
+    try:
+        with open(SETUP) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"raycast-setup: cannot read {SETUP} ({e}); run chezmoi apply")
+    host = data["host"]
+    r = data["raycast"]
+
+    def mine(item):
+        return host in item.get("hosts", ["mac-pro", "mac-air"])
+
+    r["storeExtensions"] = [e for e in r["storeExtensions"] if mine(e)]
+    r["quicklinks"] = [q for q in r["quicklinks"] if mine(q)]
+    return host, r
+
+
+def installed():
+    """{author/name: title} of store extensions, and the names of development imports."""
+    store, dev = {}, set()
+    try:
+        entries = sorted(os.listdir(EXTENSIONS))
+    except OSError:
+        return store, dev
+    for entry in entries:
+        manifest = os.path.join(EXTENSIONS, entry, "package.json")
+        try:
+            with open(manifest) as f:
+                pkg = json.load(f)
+        except (OSError, ValueError):
+            continue
+        author = pkg.get("author")
+        if isinstance(author, dict):
+            author = author.get("name")
+        name = pkg.get("name", entry)
+        if entry == name:  # `ray develop` builds into extensions/<name>; the store uses UUIDs
+            dev.add(name)
+        else:
+            store[f"{author}/{name}"] = pkg.get("title", name)
+    return store, dev
+
+
+def ids(items):
+    return {i["id"].lower(): i for i in items}
+
+
+def status(host, r):
+    store, dev = installed()
+    have = {k.lower(): v for k, v in store.items()}
+    want = ids(r["storeExtensions"])
+    avoid = ids(r["notRecommended"])
+    problems = 0
+
+    print(f"# Raycast setup on {host}\n")
+    print("## Custom extensions\n")
+    pin = r["customExtensions"]["ref"]
+    for ext in r["customExtensions"]["extensions"]:
+        name = ext["name"]
+        try:
+            with open(os.path.join(STAMPS, name)) as f:
+                stamp = f.read().strip()
+        except OSError:
+            stamp = ""
+        if name not in dev:
+            problems += 1
+            print(f"- {ext['title']}: not imported (chezmoi apply, or bin/converge raycast)")
+        elif stamp == pin:
+            print(f"- {ext['title']}: at {pin[:12]}")
+        elif stamp:
+            print(f"- {ext['title']}: built from {stamp[:12]}, pin is {pin[:12]} (next apply rebuilds it)")
+        else:
+            print(f"- {ext['title']}: development build (npm run dev); the pin is {pin[:12]}")
+
+    print("\n## Store extensions\n")
+    missing = [i for k, i in want.items() if k not in have]
+    print(f"- {len(want) - len(missing)} of {len(want)} reviewed extensions installed")
+    for i in missing:
+        problems += 1
+        print(f"- missing: {i['title']} ({i['id']}): raycast-setup install")
+    for k, title in sorted(have.items()):
+        if k in avoid:
+            print(f"- consider uninstalling {title} ({k}): {avoid[k]['why']}")
+        elif k not in want:
+            print(f"- not reviewed: {title} ({k}); add it to .chezmoidata/raycast.json or uninstall it")
+
+    print("\n## Script commands and quicklinks\n")
+    try:
+        scripts = [s for s in os.listdir(SCRIPTS) if not s.startswith(".")]
+    except OSError:
+        scripts = []
+    if scripts:
+        print(f"- {len(scripts)} script commands in ~/raycast-scripts "
+              "(Raycast Settings > Extensions > Script Commands must list this directory)")
+    else:
+        problems += 1
+        print("- ~/raycast-scripts is missing: run chezmoi apply")
+    print(f"- {len(r['quicklinks'])} quicklinks for this host: raycast-setup quicklinks imports them "
+          "(duplicates are skipped, so re-importing is safe)")
+    print("\nAliases, preferences and sign-ins: raycast-setup checklist")
+    return 1 if problems else 0
+
+
+def checklist(host, r):
+    store, _ = installed()
+    have = {k.lower() for k in store}
+    print(f"# Raycast checklist for {host}\n")
+    print("Set these in Raycast Settings > Extensions (select the extension or command). "
+          "No global hotkeys are assigned on purpose.\n")
+    print("## Aliases\n")
+    print("| Alias | Command |")
+    print("|---|---|")
+    rows = []
+    for ext in r["customExtensions"]["extensions"]:
+        for cmd, alias in ext.get("aliases", {}).items():
+            rows.append((alias, f"{ext['title']}: {cmd}"))
+    for ext in r["storeExtensions"]:
+        if ext["id"].lower() not in have:
+            continue
+        for cmd, alias in ext.get("aliases", {}).items():
+            rows.append((alias, f"{ext['title']}: {cmd}"))
+    for alias, cmd in sorted(rows):
+        print(f"| `{alias}` | {cmd} |")
+    print("\n## Sign-ins and preferences\n")
+    for ext in r["customExtensions"]["extensions"] + r["storeExtensions"]:
+        if "id" in ext and ext["id"].lower() not in have:
+            continue
+        lines = []
+        if ext.get("auth"):
+            lines.append(f"sign-in: {ext['auth']}")
+        for key, value in ext.get("preferences", {}).items():
+            lines.append(f"{key}: {value}")
+        if ext.get("note"):
+            lines.append(ext["note"])
+        if lines:
+            print(f"- **{ext['title']}**")
+            for line in lines:
+                print(f"  - {line}")
+    return 0
+
+
+def install(host, r):
+    store, _ = installed()
+    have = {k.lower() for k in store}
+    for ext in r["storeExtensions"]:
+        if ext["id"].lower() not in have:
+            print(f"Opening Raycast's install page for {ext['title']} ({ext['id']}); "
+                  "run this again for the next one.")
+            subprocess.run(["open", f"raycast://extensions/{ext['id']}"], check=False)
+            return 0
+    print("Every reviewed extension is installed.")
+    return 0
+
+
+def quicklinks(host, r):
+    if not os.path.exists(QUICKLINKS):
+        sys.exit(f"raycast-setup: {QUICKLINKS} is missing; run chezmoi apply")
+    subprocess.run(["pbcopy"], input=QUICKLINKS.encode(), check=False)
+    subprocess.run(["open", "raycast://extensions/raycast/quicklinks/import"], check=False)
+    print(f"Opened Import Quicklinks; choose {QUICKLINKS} (path copied to the clipboard). "
+          "Existing identical quicklinks are skipped.")
+    return 0
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else "status"
+    actions = {"status": status, "checklist": checklist, "install": install, "quicklinks": quicklinks}
+    if command not in actions:
+        print(__doc__.strip(), file=sys.stderr)
+        return 64
+    host, r = load_setup()
+    return actions[command](host, r)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

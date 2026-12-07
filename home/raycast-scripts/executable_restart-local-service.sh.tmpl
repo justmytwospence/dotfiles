@@ -1,0 +1,20 @@
+#!/bin/bash
+
+# @raycast.schemaVersion 1
+# @raycast.title Restart Local Service
+# @raycast.mode compact
+# @raycast.packageName Services
+# @raycast.icon 🔁
+# @raycast.needsConfirmation true
+# @raycast.description launchctl kickstart -k one of this Mac's dotfiles-managed LaunchAgents
+# @raycast.argument1 { "type": "dropdown", "placeholder": "Service", "data": [{{ if eq .host "mac-pro" }}{"title": "llama-swap", "value": "com.spencerboucher.llama-swap"}, {{ end }}{"title": "Paseo daemon", "value": "com.spencerboucher.paseo-daemon"}, {"title": "Rex NUC tunnel", "value": "com.spencerboucher.rex-nuc-tunnel"}, {"title": "Tor client", "value": "com.spencerboucher.tor"}, {"title": "aac Touch ID", "value": "com.justmytwospence.aac-touchid"}, {"title": "herdr native notify", "value": "com.justmytwospence.herdr-native-notify"}, {"title": "cc-clip", "value": "com.cc-clip.daemon"}, {"title": "Syncthing", "value": "homebrew.mxcl.syncthing"}] }
+
+# Only agents this repo or brew services own. PiFi's host agent is PiFi's to manage: restarting
+# it would interrupt running sessions.
+label="$1"
+if launchctl kickstart -k "gui/$(id -u)/$label" 2>&1; then
+    echo "Restarted $label"
+else
+    echo "Could not restart $label (not loaded?)"
+    exit 1
+fi

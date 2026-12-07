@@ -85,6 +85,7 @@ Provisioning is one chezmoi `run_onchange_` script per concern in `.chezmoiscrip
 | `35-aac-touchid`, `40-herdr-menu`, `45-paseo`, `50-omnigent-host` (Macs) | LaunchAgent and app (re)loads | their plist, pin or the tool's version changes |
 | `55-macos-defaults`, `60-codexbar` (Macs) | defaults and CodexBar settings | their data changes |
 | `65-rex-server` (NUC), `66-rex-tunnel` (Macs), `67-rex-config`, `68-rex-preferences` (Macs) | Rex systemd unit and server, the NUC tunnel, Lua config, preferences | their own source files change |
+| `69-raycast-extensions` (Macs) | custom Raycast extensions built from their pinned commit and imported with `ray develop` | `.chezmoidata/raycast.json`'s `customExtensions` changes |
 | `70-tor-client`, `75-lid-sleep-sudoers`, `76-vpn-dns` (Macs) | Tor LaunchAgent; passwordless `pmset disablesleep`; Tailscale DNS off, `/etc/resolver` for `.lan` and the tailnet | their source files change |
 | `80-project-mcp` | project-scoped MCP servers | `mcp.managed.json` or the repos carrying a marker change |
 | `85-dotfiles-repo` | this checkout's Git settings | its text changes |
@@ -162,6 +163,7 @@ After sync, verify archives with scoped `chezmoi verify --exclude scripts`, Pi G
 - `docs/plugins.md`: plugin lifecycle
 - `docs/herdr.md`: herdr config, hooks and key map
 - `docs/rex.md`: Rex topology, ownership and safe upgrades
+- `docs/raycast.md`: Raycast ownership, custom extensions, script commands, quicklinks
 - `docs/tor.md`: Mac Tor client, homelab node onions, wallet app settings
 - `docs/phone-access.md`: herdr PWA, push, Paseo
 - `docs/agentbox.md`: box bootstrap

@@ -99,6 +99,7 @@ class Deployment(unittest.TestCase):
             "omnigent_host": {"mac-pro", "mac-air"},
             "macos_defaults": {"mac-pro", "mac-air"},
             "codexbar": {"mac-pro", "mac-air"},
+            "raycast_extensions": {"mac-pro", "mac-air"},
             "rex_server": {"nuc"},
             "rex_tunnel": {"mac-pro", "mac-air"},
             "rex_config": {"mac-pro", "mac-air", "nuc"},
@@ -972,6 +973,115 @@ launchctl() {
                 self.assertEqual(result.stdout, "failed=codexbar\n")
                 self.assertEqual(result.stderr, "")
 
+    RAYCAST_MOCKS = """
+have() { return 0; }
+open() { echo "open $*" >>"$HOME/calls"; }
+pgrep() { return 0; }
+git() { echo "git $*" >>"$HOME/calls"; [ "$1 $3" != "-C cat-file" ]; }
+npm() { echo "npm $* in ${PWD##*/}" >>"$HOME/calls"; }
+npx() { echo "npx $* in ${PWD##*/}" >>"$HOME/calls"; [ -e "$HOME/npx-fails" ] && { echo boom; return 1; }; echo "ready  - built extension successfully"; }
+"""
+
+    def test_raycast_extensions_build_pinned_ref_once(self):
+        data = json.loads((ROOT / ".chezmoidata/raycast.json").read_text())["raycast"]["customExtensions"]
+        names = [e["name"] for e in data["extensions"]]
+        self.configure("mac-air")
+        script = self.converge()
+        src = self.home / ".cache/raycast-extensions/src"
+        for name in names:
+            (src / "extensions" / name).mkdir(parents=True)
+        (src / ".git").mkdir()
+        result = self.section(script, "raycast_extensions", self.RAYCAST_MOCKS)
+        self.assertEqual(result.stdout, "==> raycast extensions %s at %s\nfailed=\n" % (" ".join(names), data["ref"][:12]),
+                         result.stderr)
+        calls = (self.home / "calls").read_text()
+        self.assertIn("git -C %s fetch --quiet origin" % src, calls)
+        self.assertIn("git -C %s checkout --quiet --force --detach %s" % (src, data["ref"]), calls)
+        for name in names:
+            self.assertIn("npm ci --no-audit --no-fund --loglevel=error in %s" % name, calls)
+            self.assertIn("npx --no-install ray develop --non-interactive --exit-on-error in %s" % name, calls)
+            self.assertEqual((self.home / ".local/state/raycast-extensions" / name).read_text().strip(), data["ref"])
+        # Converged once Raycast holds each build at the pinned ref: silent, nothing runs.
+        for name in names:
+            built = self.home / ".config/raycast/extensions" / name
+            built.mkdir(parents=True)
+            (built / "package.json").write_text("{}")
+        (self.home / "calls").unlink()
+        result = self.section(script, "raycast_extensions", self.RAYCAST_MOCKS)
+        self.assertEqual(result.stdout, "failed=\n")
+        self.assertFalse((self.home / "calls").exists())
+        # A failed build leaves its stamp stale, so the next apply retries it.
+        (self.home / ".local/state/raycast-extensions" / names[0]).write_text("old\n")
+        (self.home / "npx-fails").touch()
+        result = self.section(script, "raycast_extensions", self.RAYCAST_MOCKS)
+        self.assertEqual(result.stdout.splitlines()[-1], "failed=raycast_extensions")
+        self.assertIn("raycast extension %s failed" % names[0], result.stderr)
+        self.assertEqual((self.home / ".local/state/raycast-extensions" / names[0]).read_text(), "old\n")
+
+    def test_raycast_setup_data_is_consistent(self):
+        r = json.loads((ROOT / ".chezmoidata/raycast.json").read_text())["raycast"]
+        ids = [e["id"].lower() for e in r["storeExtensions"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertFalse(set(ids) & {e["id"].lower() for e in r["notRecommended"]})
+        self.assertRegex(r["customExtensions"]["ref"], r"^[0-9a-f]{40}$")
+        aliases = [a for e in r["storeExtensions"] + r["customExtensions"]["extensions"]
+                   for a in e.get("aliases", {}).values()]
+        self.assertEqual(len(aliases), len(set(aliases)), "Raycast alias collision")
+        for host in ("mac-pro", "mac-air"):
+            with self.subTest(host=host):
+                self.configure(host)
+                links = json.loads(self.render("dot_config/raycast-setup/quicklinks.json.tmpl"))
+                self.assertEqual({tuple(sorted(l)) for l in links}, {("link", "name")})
+                self.assertEqual(any(l["name"] == "llama-swap" for l in links), host == "mac-pro")
+                setup = json.loads(self.render("dot_config/raycast-setup/setup.json.tmpl"))
+                self.assertEqual(setup["host"], host)
+        commands = json.loads((ROOT / "dot_config/raycast-chezmoi/commands.json").read_text())["commands"]
+        self.assertEqual(len({c["id"] for c in commands}), len(commands))
+
+    def test_raycast_script_commands_metadata(self):
+        for path in sorted((ROOT / "raycast-scripts").iterdir()):
+            with self.subTest(script=path.name):
+                text = self.render(path.relative_to(ROOT)) if path.suffix == ".tmpl" else path.read_text()
+                meta = dict(re.findall(r"^# @raycast\.(\w+) (.*)$", text, re.M))
+                self.assertEqual(meta.get("schemaVersion"), "1")
+                self.assertIn(meta.get("mode"), {"fullOutput", "compact", "silent", "inline"})
+                self.assertTrue(meta.get("title"))
+                if "argument1" in meta:
+                    json.loads(meta["argument1"])
+                checked = self.base / "check.sh"
+                checked.write_text(text)
+                subprocess.run(["bash", "-n", str(checked)], check=True)
+
+    def test_raycast_setup_reports_missing_and_unreviewed(self):
+        self.configure("mac-air")
+        config = self.home / ".config/raycast-setup"
+        config.mkdir(parents=True)
+        (config / "setup.json").write_text(self.render("dot_config/raycast-setup/setup.json.tmpl"))
+        ext = self.home / ".config/raycast/extensions"
+        (ext / "uuid-1").mkdir(parents=True)
+        (ext / "uuid-1/package.json").write_text(json.dumps({"name": "github", "author": "thomaslombart", "title": "GitHub"}))
+        (ext / "uuid-2").mkdir()
+        (ext / "uuid-2/package.json").write_text(json.dumps({"name": "chatgpt", "author": "abielzulio", "title": "ChatGPT"}))
+        (ext / "uuid-3").mkdir()
+        (ext / "uuid-3/package.json").write_text(json.dumps({"name": "mystery", "author": "someone", "title": "Mystery"}))
+        tool = ROOT / "dot_local/bin/executable_raycast-setup"
+        run = lambda *a: subprocess.run(["python3", str(tool), *a], env=dict(os.environ, HOME=str(self.home)),
+                                        capture_output=True, text=True)
+        result = run("status")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("missing: Bitwarden (jomifepe/bitwarden)", result.stdout)
+        self.assertNotIn("missing: GitHub", result.stdout)
+        self.assertNotIn("Docker", result.stdout)  # mac-pro only
+        self.assertIn("consider uninstalling ChatGPT", result.stdout)
+        self.assertIn("not reviewed: Mystery (someone/mystery)", result.stdout)
+        self.assertIn("Chezmoi: not imported", result.stdout)
+        result = run("checklist")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("| `pr` | GitHub: my-pull-requests |", result.stdout)
+        self.assertIn("mcpUrl: https://shipshape.mcp.spencerboucher.com/mcp", result.stdout)
+        self.assertNotIn("Bitwarden", result.stdout)  # only installed extensions
+        self.assertEqual(run("bogus").returncode, 64)
+
     def test_cooldown_configs_render_exemptions_and_allowances(self):
         exempt = json.loads((ROOT / ".chezmoidata/cooldown.json").read_text())["cooldownExempt"]["npm"]
         allow = ["left-pad@1.3.0"]
@@ -1707,6 +1817,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
         "herdr-menu": {"mac-pro", "mac-air"}, "paseo": {"mac-pro", "mac-air"},
         "omnigent-host": {"mac-pro", "mac-air"}, "macos-defaults": {"mac-pro", "mac-air"},
         "codexbar": {"mac-pro", "mac-air"}, "rex-tunnel": {"mac-pro", "mac-air"},
+        "raycast-extensions": {"mac-pro", "mac-air"},
         "rex-preferences": {"mac-pro", "mac-air"}, "tor-client": {"mac-pro", "mac-air"},
         "lid-sleep-sudoers": {"mac-pro", "mac-air"}, "vpn-dns": {"mac-pro", "mac-air"},
         "linux-tools": {"nuc", "agentbox-box"},
@@ -1762,7 +1873,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
 
     def test_all_host_script_and_config_syntax(self):
         names = sorted(p.name for p in (ROOT / ".chezmoiscripts").iterdir())
-        self.assertEqual(len(names), 26)
+        self.assertEqual(len(names), 27)
         self.assertTrue(all(n.startswith("run_onchange_") and n.endswith(".sh.tmpl") for n in names), names)
         for host in self.HOSTS:
             self.configure(host)

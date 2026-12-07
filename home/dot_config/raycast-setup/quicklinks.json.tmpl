@@ -1,0 +1,8 @@
+{{- /* Raycast's Import Quicklinks format, this host's entries of .chezmoidata/raycast.json (raycast-setup quicklinks) */ -}}
+{{- $links := list -}}
+{{- range .raycast.quicklinks -}}
+{{-   if has $.host (get . "hosts" | default (list "mac-pro" "mac-air")) -}}
+{{-     $links = append $links (dict "name" .name "link" .link) -}}
+{{-   end -}}
+{{- end -}}
+{{ $links | toPrettyJson }}

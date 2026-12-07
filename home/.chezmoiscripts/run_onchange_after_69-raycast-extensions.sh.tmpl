@@ -1,0 +1,7 @@
+{{- $body := includeTemplate ".chezmoitemplates/converge/raycast.sh" . -}}
+{{- if trim $body -}}
+{{ template "converge/head.sh" . }}
+# inputs: {{ .raycast.customExtensions | toJson | sha256sum }}
+{{ $body }}
+{{ template "converge/tail.sh" . }}
+{{- end -}}

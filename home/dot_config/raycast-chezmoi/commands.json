@@ -1,0 +1,85 @@
+{
+  "_comment": "Repo-specific commands for the Chezmoi Raycast extension (docs/raycast.md). They follow this repo's workflow: changes land through bin/land from a worktree, never by applying a worktree.",
+  "commands": [
+    {
+      "id": "check",
+      "title": "Check Worktree",
+      "subtitle": "bin/check: tests and rendered-target diff against main, without touching $HOME",
+      "icon": "CheckCircle",
+      "argv": ["{workingTree}/bin/check", "{worktree}"],
+      "cwd": "{workingTree}",
+      "mode": "output",
+      "arguments": [
+        {
+          "name": "worktree",
+          "title": "Worktree",
+          "type": "dropdown",
+          "optionsArgv": ["/bin/sh", "-c", "git -C \"$HOME/Projects/dotfiles\" worktree list --porcelain | sed -n 's/^worktree //p' | grep /.worktrees/"]
+        }
+      ]
+    },
+    {
+      "id": "test",
+      "title": "Run Tests",
+      "subtitle": "bin/test on the deploy checkout",
+      "icon": "Bug",
+      "argv": ["{workingTree}/bin/test"],
+      "cwd": "{workingTree}",
+      "mode": "output"
+    },
+    {
+      "id": "converge",
+      "title": "Converge Provisioning",
+      "subtitle": "bin/converge: rerun provisioning scripts to repair drift (may ask for sudo)",
+      "icon": "Hammer",
+      "argv": ["{workingTree}/bin/converge", "{scripts}"],
+      "cwd": "{workingTree}",
+      "mode": "terminal",
+      "confirm": "Rerun provisioning from the deploy checkout? Scripts act only where the real state differs.",
+      "arguments": [
+        {
+          "name": "scripts",
+          "title": "Script",
+          "type": "dropdown",
+          "optional": true,
+          "optionsArgv": ["/bin/sh", "-c", "ls \"$HOME/Projects/dotfiles/home/.chezmoitemplates/converge\" | sed -n 's/\\.sh$//p' | grep -vx -e head -e tail -e lib"]
+        }
+      ]
+    },
+    {
+      "id": "land",
+      "title": "Land Branch",
+      "subtitle": "bin/land: rebase, check, fast-forward main, push, apply, sync the NUC",
+      "icon": "Upload",
+      "argv": ["{workingTree}/bin/land", "{branch}"],
+      "cwd": "{workingTree}",
+      "mode": "terminal",
+      "destructive": true,
+      "confirm": "Land this branch? It pushes main, applies it here and syncs the NUC.",
+      "arguments": [
+        {
+          "name": "branch",
+          "title": "Branch",
+          "type": "dropdown",
+          "optionsArgv": ["/bin/sh", "-c", "git -C \"$HOME/Projects/dotfiles\" worktree list --porcelain | sed -n 's|^branch refs/heads/||p' | grep -vx main"]
+        }
+      ]
+    },
+    {
+      "id": "nuc-status",
+      "title": "NUC Status",
+      "subtitle": "The NUC's deployed commit and chezmoi status",
+      "icon": "Network",
+      "argv": ["/usr/bin/ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", "nuc", "git -C ~/Projects/dotfiles log -1 --oneline && ~/.local/bin/chezmoi status"],
+      "mode": "output"
+    },
+    {
+      "id": "raycast-setup",
+      "title": "Raycast Setup Status",
+      "subtitle": "raycast-setup: installed vs. reviewed extensions",
+      "icon": "Gear",
+      "argv": ["{home}/.local/bin/raycast-setup", "status"],
+      "mode": "output"
+    }
+  ]
+}

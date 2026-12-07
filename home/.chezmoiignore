@@ -47,6 +47,10 @@ Library
 # Publishing alias for reports.spencerboucher.com (bio-discovery pre-push hook)
 .ssh/config.d/reports-publish
 raycast-scripts
+# Raycast setup (docs/raycast.md)
+.config/raycast-setup
+.config/raycast-chezmoi
+.local/bin/raycast-setup
 # Native Mac notifications; the Mac's watcher already covers remote herdr machines
 .config/herdr/plugins/config/herdr-native-notify
 .local/bin/herdr-native-notify
@@ -64,6 +68,8 @@ raycast-scripts
 .config/llama-swap
 Library/LaunchAgents/com.spencerboucher.llama-swap.plist
 .lmstudio/models
+raycast-scripts/local-models.sh
+raycast-scripts/local-models-unload.sh
 {{- end }}
 
 {{ if ne .host "nuc" -}}
