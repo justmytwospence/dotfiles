@@ -76,9 +76,9 @@
       "type": "http",
       "url": "https://mcp.cloudflare.com/mcp",
       "oauth": {
-        "scope": "offline_access user:read account:read zone.read dns.read dns.write registrar-domains.read"
+        "scope": "offline_access user:read account:read zone.read dns.read dns.write registrar-domains.read page.write account-api-tokens.write"
       },
-      "description": "Cloudflare API (whole account, via code mode): DNS, Registrar (domain search, availability and prices), Workers, Pages, R2, zones and settings. Needs DNS write: sign in again after scope changes."
+      "description": "Cloudflare API (whole account, via code mode): DNS, Registrar (domain search, availability and prices), Workers, Pages, R2, zones, settings and account API tokens. Sign in again after scope changes."
     },
     "context7": {
       "type": "http",
