@@ -977,33 +977,56 @@ launchctl() {
 have() { return 0; }
 open() { echo "open $*" >>"$HOME/calls"; }
 pgrep() { return 0; }
-git() { echo "git $*" >>"$HOME/calls"; [ "$1 $3" != "-C cat-file" ]; }
+git() {
+    echo "git $*" >>"$HOME/calls"
+    case "$3" in
+        clone) mkdir -p "$7/.git" ;;
+        cat-file) [ -e "$HOME/fetched-${2##*/}" ] ;;
+        fetch) [ $# -eq 6 ] && touch "$HOME/fetched-${2##*/}"; return 0 ;;
+    esac
+}
+tar() { echo "tar $*" >>"$HOME/calls"; }
 npm() { echo "npm $* in ${PWD##*/}" >>"$HOME/calls"; }
 npx() { echo "npx $* in ${PWD##*/}" >>"$HOME/calls"; [ -e "$HOME/npx-fails" ] && { echo boom; return 1; }; echo "ready  - built extension successfully"; }
 """
 
-    def test_raycast_extensions_build_pinned_ref_once(self):
-        data = json.loads((ROOT / ".chezmoidata/raycast.json").read_text())["raycast"]["customExtensions"]
-        names = [e["name"] for e in data["extensions"]]
+    def test_raycast_extensions_build_pinned_revisions_once(self):
+        exts = json.loads((ROOT / ".chezmoidata/raycast.json").read_text())["raycast"]["customExtensions"]["extensions"]
+        local = [e for e in exts if "repo" not in e]
+        remote = [e for e in exts if "repo" in e]
+        self.assertTrue(local and remote)
         self.configure("mac-air")
+        # This repository's extensions are built from the deploy checkout's committed tree,
+        # which a worktree's uncommitted change does not have yet: stand in a fixed one.
+        tree = "7" * 40
         script = self.converge()
-        src = self.home / ".cache/raycast-extensions/src"
-        for name in names:
-            (src / "extensions" / name).mkdir(parents=True)
-        (src / ".git").mkdir()
+        for e in local:
+            script, n = re.subn(r'refs\+=\("[0-9a-f]*"\); paths\+=\(%s\)' % re.escape(json.dumps(e["path"])),
+                                'refs+=("%s"); paths+=(%s)' % (tree, json.dumps(e["path"])), script)
+            self.assertEqual(n, 1)
+        refs = {e["name"]: e.get("ref", tree) for e in exts}
+        cache = self.home / ".cache/raycast-extensions"
         result = self.section(script, "raycast_extensions", self.RAYCAST_MOCKS)
-        self.assertEqual(result.stdout, "==> raycast extensions %s at %s\nfailed=\n" % (" ".join(names), data["ref"][:12]),
-                         result.stderr)
+        self.assertEqual(result.stdout, "".join("==> raycast extension %s at %s\n" % (e["name"], refs[e["name"]][:12])
+                                                for e in exts) + "failed=\n", result.stderr)
         calls = (self.home / "calls").read_text()
-        self.assertIn("git -C %s fetch --quiet origin" % src, calls)
-        self.assertIn("git -C %s checkout --quiet --force --detach %s" % (src, data["ref"]), calls)
-        for name in names:
-            self.assertIn("npm ci --no-audit --no-fund --loglevel=error in %s" % name, calls)
-            self.assertIn("npx --no-install ray develop --non-interactive --exit-on-error in %s" % name, calls)
-            self.assertEqual((self.home / ".local/state/raycast-extensions" / name).read_text().strip(), data["ref"])
-        # Converged once Raycast holds each build at the pinned ref: silent, nothing runs.
-        for name in names:
-            built = self.home / ".config/raycast/extensions" / name
+        for e in remote:
+            clone = cache / "repos" / e["name"]
+            self.assertIn("git clone --quiet --no-checkout --filter=blob:none %s %s" % (e["repo"], clone), calls)
+            self.assertIn("git -C %s fetch --quiet origin\n" % clone, calls)
+            self.assertIn("git -C %s archive --format=tar -o %s.tar %s:%s"
+                          % (clone, cache / "build" / e["name"], e["ref"], e["path"]), calls)
+        for e in local:
+            self.assertIn("git -C %s archive --format=tar -o %s.tar %s" % (ROOT.parent, cache / "build" / e["name"], tree),
+                          calls)
+        for e in exts:
+            self.assertIn("npm ci --no-audit --no-fund --loglevel=error in %s" % e["name"], calls)
+            self.assertIn("npx --no-install ray develop --non-interactive --exit-on-error in %s" % e["name"], calls)
+            self.assertEqual((self.home / ".local/state/raycast-extensions" / e["name"]).read_text().strip(),
+                             refs[e["name"]])
+        # Converged once Raycast holds each build at its revision: silent, nothing runs.
+        for e in exts:
+            built = self.home / ".config/raycast/extensions" / e["name"]
             built.mkdir(parents=True)
             (built / "package.json").write_text("{}")
         (self.home / "calls").unlink()
@@ -1011,19 +1034,33 @@ npx() { echo "npx $* in ${PWD##*/}" >>"$HOME/calls"; [ -e "$HOME/npx-fails" ] &&
         self.assertEqual(result.stdout, "failed=\n")
         self.assertFalse((self.home / "calls").exists())
         # A failed build leaves its stamp stale, so the next apply retries it.
-        (self.home / ".local/state/raycast-extensions" / names[0]).write_text("old\n")
+        name = exts[0]["name"]
+        (self.home / ".local/state/raycast-extensions" / name).write_text("old\n")
         (self.home / "npx-fails").touch()
         result = self.section(script, "raycast_extensions", self.RAYCAST_MOCKS)
         self.assertEqual(result.stdout.splitlines()[-1], "failed=raycast_extensions")
-        self.assertIn("raycast extension %s failed" % names[0], result.stderr)
-        self.assertEqual((self.home / ".local/state/raycast-extensions" / names[0]).read_text(), "old\n")
+        self.assertIn("raycast extension %s failed" % name, result.stderr)
+        self.assertEqual((self.home / ".local/state/raycast-extensions" / name).read_text(), "old\n")
+        # A directory missing from the committed tree fails instead of building nothing.
+        (self.home / "npx-fails").unlink()
+        for e in local:
+            (self.home / ".local/state/raycast-extensions" / e["name"]).unlink()
+        result = self.section(script.replace('refs+=("%s")' % tree, 'refs+=("")'), "raycast_extensions",
+                              self.RAYCAST_MOCKS)
+        self.assertEqual(result.stdout.splitlines()[-1], "failed=raycast_extensions")
+        self.assertIn("%s is not in this repository's committed tree" % local[0]["path"], result.stderr)
 
     def test_raycast_setup_data_is_consistent(self):
         r = json.loads((ROOT / ".chezmoidata/raycast.json").read_text())["raycast"]
         ids = [e["id"].lower() for e in r["storeExtensions"]]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertFalse(set(ids) & {e["id"].lower() for e in r["notRecommended"]})
-        self.assertRegex(r["customExtensions"]["ref"], r"^[0-9a-f]{40}$")
+        for e in r["customExtensions"]["extensions"]:
+            if "repo" in e:
+                self.assertRegex(e["ref"], r"^[0-9a-f]{40}$")
+                self.assertRegex(e["repo"], r"^https://github\.com/[\w.-]+/[\w.-]+\.git$")
+            else:
+                self.assertTrue((ROOT.parent / e["path"] / "package.json").is_file(), e["path"])
         aliases = [a for e in r["storeExtensions"] + r["customExtensions"]["extensions"]
                    for a in e.get("aliases", {}).values()]
         self.assertEqual(len(aliases), len(set(aliases)), "Raycast alias collision")

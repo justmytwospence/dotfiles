@@ -2,13 +2,11 @@
   "raycast": {
     "_comment": "Raycast on the Macs (docs/raycast.md). Raycast keeps extensions, preferences, aliases, hotkeys and quicklinks in its encrypted local database, so this file is the reviewed intent: raycast-setup compares it with what is installed and prints what is left to do by hand. Only the custom extensions are installed automatically (converge/raycast.sh). hosts defaults to both Macs.",
     "customExtensions": {
-      "_comment": "Built from this repo at ref by converge/raycast.sh with Raycast's own `ray develop` import, never from the development checkout. Publish first, then bump ref.",
-      "repo": "https://github.com/justmytwospence/raycast-extensions.git",
-      "ref": "41b072ffb84c7be28b4959ba67634baacf6cf2ba",
+      "_comment": "Each built from a pinned revision of the repository that owns it by converge/raycast.sh, with Raycast's own `ray develop` import, never from a development checkout: repo and ref are a commit of that repository and path its extension directory; without repo, path is a directory of this repository and is built from the deploy checkout's committed tree. Push first, then bump ref.",
       "extensions": [
-        {"name": "chezmoi", "title": "Chezmoi", "aliases": {"status": "cz", "custom-commands": "dot"}, "preferences": {"editorApp": "Emacs (the emacs extra) or Zed", "terminalApp": "Ghostty"}},
-        {"name": "shipshape", "title": "Shipshape", "aliases": {"inbox": "ship"}, "preferences": {"mcpUrl": "https://shipshape.mcp.spencerboucher.com/mcp", "dashboardUrl": "https://shipshape.spencerboucher.com"}, "auth": "Shipshape: Sign in (Authelia device code for client shipshape-mcp)"},
-        {"name": "pifi", "title": "PiFi", "aliases": {"sessions": "pf", "attention": "pa", "tasks": "pt", "create-task": "nt", "start-session": "ps"}, "preferences": {"terminalApp": "Ghostty"}, "auth": "none: reuses ~/.config/pifi/client.json from `pifi login`"}
+        {"name": "chezmoi", "path": "raycast/chezmoi", "title": "Chezmoi", "aliases": {"status": "cz", "custom-commands": "dot"}, "preferences": {"editorApp": "Emacs (the emacs extra) or Zed", "terminalApp": "Ghostty"}},
+        {"name": "shipshape", "repo": "https://github.com/justmytwospence/shipshape.git", "ref": "c026b2ecbe506ef8a11453dfb9c763ad4846a5d1", "path": "raycast", "title": "Shipshape", "aliases": {"inbox": "ship"}, "preferences": {"mcpUrl": "https://shipshape.mcp.spencerboucher.com/mcp", "dashboardUrl": "https://shipshape.spencerboucher.com"}, "auth": "Shipshape: Sign in (Authelia device code for client shipshape-mcp)"},
+        {"name": "pifi", "repo": "https://github.com/justmytwospence/pifi.git", "ref": "0f8ce38761dd0e670744cd1cb9722c8fa5fa4de6", "path": "raycast", "title": "PiFi", "aliases": {"sessions": "pf", "attention": "pa", "tasks": "pt", "create-task": "nt", "start-session": "ps"}, "preferences": {"terminalApp": "Ghostty"}, "auth": "none: reuses ~/.config/pifi/client.json from `pifi login`"}
       ]
     },
     "storeExtensions": [

@@ -1,2 +1,2 @@
 {{- /* Read by ~/.local/bin/raycast-setup (docs/raycast.md); source: .chezmoidata/raycast.json */ -}}
-{{ dict "host" .host "raycast" .raycast | toPrettyJson }}
+{{ dict "host" .host "raycast" .raycast "dotfiles" .chezmoi.workingTree | toPrettyJson }}

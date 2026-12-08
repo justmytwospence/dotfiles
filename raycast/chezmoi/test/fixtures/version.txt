@@ -1,0 +1,1 @@
+chezmoi version v2.74.2, commit 5ce0079b6764d60ebd33da086be76570f0aee29f, built at 2026-11-22T23:31:45Z, built by Homebrew

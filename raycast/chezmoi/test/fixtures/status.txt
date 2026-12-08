@@ -1,0 +1,2 @@
+MM /Users/alice/.pi/agent/settings.json
+ R /Users/alice/.chezmoiscripts/21-pi-models.sh

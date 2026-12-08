@@ -628,6 +628,12 @@ lazy_zen="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/zen-mode.nvim"
 if [ -d "$lazy_zen" ]; then
     rm -rf "$lazy_zen" && gone "$lazy_zen"
 fi
+# 2026-12-07: the single clone of justmytwospence/raycast-extensions the custom Raycast extensions
+# were built from. Each is now exported from its own repository's pinned revision into
+# ~/.cache/raycast-extensions/build (converge/raycast.sh).
+if [ -d "$HOME/.cache/raycast-extensions/src" ]; then
+    rm -rf "$HOME/.cache/raycast-extensions/src" && gone "~/.cache/raycast-extensions/src"
+fi
 return 0
 }
 run converge_retired

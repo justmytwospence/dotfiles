@@ -33,6 +33,7 @@ def load_setup():
         sys.exit(f"raycast-setup: cannot read {SETUP} ({e}); run chezmoi apply")
     host = data["host"]
     r = data["raycast"]
+    r["dotfiles"] = data.get("dotfiles", os.path.join(HOME, "Projects/dotfiles"))
 
     def mine(item):
         return host in item.get("hosts", ["mac-pro", "mac-air"])
@@ -71,6 +72,16 @@ def ids(items):
     return {i["id"].lower(): i for i in items}
 
 
+def pin(r, ext):
+    """The revision an extension is built from: its pinned commit, or for one without a repo
+    the tree of its directory in the deploy checkout's HEAD (converge/raycast.sh)."""
+    if ext.get("repo"):
+        return ext["ref"]
+    out = subprocess.run(["git", "-C", r["dotfiles"], "ls-tree", "-d", "HEAD", ext["path"]],
+                         capture_output=True, text=True).stdout.split()
+    return out[2] if len(out) > 2 else ""
+
+
 def status(host, r):
     store, dev = installed()
     have = {k.lower(): v for k, v in store.items()}
@@ -80,9 +91,9 @@ def status(host, r):
 
     print(f"# Raycast setup on {host}\n")
     print("## Custom extensions\n")
-    pin = r["customExtensions"]["ref"]
     for ext in r["customExtensions"]["extensions"]:
         name = ext["name"]
+        rev = pin(r, ext)
         try:
             with open(os.path.join(STAMPS, name)) as f:
                 stamp = f.read().strip()
@@ -91,12 +102,12 @@ def status(host, r):
         if name not in dev:
             problems += 1
             print(f"- {ext['title']}: not imported (chezmoi apply, or bin/converge raycast)")
-        elif stamp == pin:
-            print(f"- {ext['title']}: at {pin[:12]}")
+        elif stamp == rev:
+            print(f"- {ext['title']}: at {rev[:12]}")
         elif stamp:
-            print(f"- {ext['title']}: built from {stamp[:12]}, pin is {pin[:12]} (next apply rebuilds it)")
+            print(f"- {ext['title']}: built from {stamp[:12]}, pin is {rev[:12]} (next apply rebuilds it)")
         else:
-            print(f"- {ext['title']}: development build (npm run dev); the pin is {pin[:12]}")
+            print(f"- {ext['title']}: development build (npm run dev); the pin is {rev[:12]}")
 
     print("\n## Store extensions\n")
     missing = [i for k, i in want.items() if k not in have]

@@ -1,0 +1,43 @@
+RESULT    CHECK                       MESSAGE
+ok        version                     v2.74.2, commit 5ce0079b6764d60ebd33da086be76570f0aee29f, built at 2026-11-22T23:31:45Z, built by Homebrew
+ok        latest-version              v2.74.2
+ok        os-arch                     darwin/arm64
+ok        build-info                  -trimpath=true, CGO_ENABLED=1, GOARM64=v8.0
+ok        go-version                  go1.27.4 (gc)
+ok        executable                  /opt/homebrew/bin/chezmoi
+ok        upgrade-method              brew-upgrade
+ok        config-file                 found ~/.config/chezmoi/chezmoi.toml, last modified 2026-11-02T17:49:01-08:00
+warning   source-dir                  ~/Projects/dotfiles is a git working tree (dirty)
+ok        suspicious-entries          no suspicious entries
+warning   working-tree                ~/Projects/dotfiles is a git working tree (dirty)
+ok        dest-dir                    ~ is a directory
+ok        symlink                     created symlink from .new-name to .old-name
+ok        umask                       022
+ok        cd-command                  found /bin/zsh
+ok        cd-args                     /bin/zsh
+info      diff-command                not set
+ok        edit-command                found /opt/homebrew/bin/vim
+ok        edit-args                   /opt/homebrew/bin/vim
+ok        git-command                 found /opt/homebrew/bin/git, version 2.56.1
+ok        merge-command               found /opt/homebrew/bin/vimdiff
+ok        shell-command               found /bin/zsh
+ok        shell-args                  /bin/zsh
+info      age-command                 age not found in $PATH
+ok        gpg-command                 found /opt/homebrew/bin/gpg, version 2.5.24
+info      pinentry-command            not set
+info      1password-command           op not found in $PATH
+ok        bitwarden-command           found /opt/homebrew/bin/bw, version 2026.11.1
+info      bitwarden-secrets-command   bws not found in $PATH
+info      dashlane-command            dcli not found in $PATH
+info      doppler-command             doppler not found in $PATH
+info      gopass-command              gopass not found in $PATH
+info      keepassxc-command           keepassxc-cli not found in $PATH
+info      keepassxc-db                not set
+info      keeper-command              keeper not found in $PATH
+info      lastpass-command            lpass not found in $PATH
+info      pass-command                pass not found in $PATH
+info      passhole-command            ph not found in $PATH
+info      protonpass-command          pass-cli not found in $PATH
+info      rbw-command                 rbw not found in $PATH
+info      vault-command               vault not found in $PATH
+info      secret-command              not set

@@ -1,6 +1,6 @@
 # Dotfiles project
 
-Before changing this repo or applying its configuration, read `.agents/skills/chezmoi/SKILL.md` for general chezmoi mechanics. This file owns all project-specific policy, including host behavior, settings ownership, provisioning, secrets, and machine synchronization. Source paths below (such as `dot_config/...`, `.chezmoiscripts/`, `lib/...`) are relative to `home/`, the chezmoi source root (`docs/` spells them out as `home/...`); `AGENTS.md`, `README.md`, `docs/`, `.agents/` and `.worktrees/` are at the checkout root. Run `lib/` commands and tests from `home/`.
+Before changing this repo or applying its configuration, read `.agents/skills/chezmoi/SKILL.md` for general chezmoi mechanics. This file owns all project-specific policy, including host behavior, settings ownership, provisioning, secrets, and machine synchronization. Source paths below (such as `dot_config/...`, `.chezmoiscripts/`, `lib/...`) are relative to `home/`, the chezmoi source root (`docs/` spells them out as `home/...`); `AGENTS.md`, `README.md`, `docs/`, `raycast/` (the chezmoi Raycast extension, a standalone npm project: `docs/raycast.md`), `.agents/` and `.worktrees/` are at the checkout root. Run `lib/` commands and tests from `home/`.
 
 `AGENTS.md`, its `CLAUDE.md` symlink, and the project-local skill/Claude bridge are repo metadata, never deployed into `$HOME`. The chezmoi skill is reusable; do not put this project's policy in it.
 
@@ -85,7 +85,7 @@ Provisioning is one chezmoi `run_onchange_` script per concern in `.chezmoiscrip
 | `35-aac-touchid`, `40-herdr-menu`, `45-paseo`, `50-omnigent-host` (Macs) | LaunchAgent and app (re)loads | their plist, pin or the tool's version changes |
 | `55-macos-defaults`, `60-codexbar` (Macs) | defaults and CodexBar settings | their data changes |
 | `65-rex-server` (NUC), `66-rex-tunnel` (Macs), `67-rex-config`, `68-rex-preferences` (Macs) | Rex systemd unit and server, the NUC tunnel, Lua config, preferences | their own source files change |
-| `69-raycast-extensions` (Macs) | custom Raycast extensions built from their pinned commit and imported with `ray develop` | `.chezmoidata/raycast.json`'s `customExtensions` changes |
+| `69-raycast-extensions` (Macs) | custom Raycast extensions built from their pinned revision (Shipshape's and PiFi's repos, `raycast/chezmoi` here) and imported with `ray develop` | `.chezmoidata/raycast.json`'s `customExtensions` or the committed `raycast/chezmoi` tree changes |
 | `70-tor-client`, `75-lid-sleep-sudoers`, `76-vpn-dns` (Macs) | Tor LaunchAgent; passwordless `pmset disablesleep`; Tailscale DNS off, `/etc/resolver` for `.lan` and the tailnet | their source files change |
 | `80-project-mcp` | project-scoped MCP servers | `mcp.managed.json` or the repos carrying a marker change |
 | `85-dotfiles-repo` | this checkout's Git settings | its text changes |

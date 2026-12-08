@@ -1,15 +1,26 @@
 {{- if hasPrefix "mac-" .host }}
-{{- $r := .raycast.customExtensions }}
-# Custom Raycast extensions (.chezmoidata/raycast.json, docs/raycast.md): built from a cache
-# clone of their repo at the pinned ref, never from the development checkout in ~/Projects,
-# and imported with Raycast's own `ray develop`, which leaves an extension installed when it
-# exits. A stamp in ~/.local/state/raycast-extensions records the ref each was built from.
+{{- $tree := .chezmoi.workingTree }}
+# Custom Raycast extensions (.chezmoidata/raycast.json, docs/raycast.md), each built from a
+# pinned revision of the repository that owns it, never from a development checkout: an entry
+# with a repo is a commit of that repo, one without is a directory of this repository's
+# committed tree (the deploy checkout, clean main). The revision is exported with
+# `git archive` into ~/.cache/raycast-extensions/build/<name> and imported with Raycast's own
+# `ray develop`, which leaves an extension installed when it exits. A stamp in
+# ~/.local/state/raycast-extensions records the revision each was built from.
 # Store extensions, preferences, aliases and quicklinks cannot be written; raycast-setup
 # reports them.
 converge_raycast_extensions() {
-    local ref={{ $r.ref | quote }} repo={{ $r.repo | quote }}
-    local src="$HOME/.cache/raycast-extensions/src" state="$HOME/.local/state/raycast-extensions"
-    local ext="$HOME/.config/raycast/extensions" name todo=() rc=0 nvm_sh
+    local cache="$HOME/.cache/raycast-extensions" state="$HOME/.local/state/raycast-extensions"
+    local ext="$HOME/.config/raycast/extensions" i name ref todo=() rc=0 nvm_sh
+    local names=() repos=() refs=() paths=()
+{{- range .raycast.customExtensions.extensions }}
+{{- if hasKey . "repo" }}
+    names+=({{ .name | quote }}); repos+=({{ .repo | quote }}); refs+=({{ .ref | quote }}); paths+=({{ .path | quote }})
+{{- else }}
+{{- $ref := output "git" "-C" $tree "ls-tree" "-d" "HEAD" .path | regexFind "[0-9a-f]{40}" }}
+    names+=({{ .name | quote }}); repos+=(""); refs+=({{ $ref | quote }}); paths+=({{ .path | quote }})
+{{- end }}
+{{- end }}
     raycast_import() {
         local dir=$1 log pid i
         (cd "$dir" && npm ci --no-audit --no-fund --loglevel=error >/dev/null) || return 1
@@ -34,8 +45,32 @@ converge_raycast_extensions() {
         fi
         rm -f "$log"
     }
-    for name in{{ range $r.extensions }} {{ .name }}{{ end }}; do
-        [ -f "$ext/$name/package.json" ] && [ "$(cat "$state/$name" 2>/dev/null)" = "$ref" ] || todo+=("$name")
+    # Exports the pinned revision of extension $i into $cache/build/<name>.
+    raycast_export() {
+        local name=${names[$1]} repo=${repos[$1]} ref=${refs[$1]} path=${paths[$1]} git_dir treeish
+        if [ -z "$repo" ]; then
+            [ -n "$ref" ] || { echo "$path is not in this repository's committed tree" >&2; return 1; }
+            git_dir={{ $tree | quote }} treeish=$ref
+        else
+            git_dir="$cache/repos/$name" treeish="$ref:$path"
+            if [ ! -d "$git_dir/.git" ]; then
+                mkdir -p "$cache/repos" && git clone --quiet --no-checkout --filter=blob:none "$repo" "$git_dir" || return 1
+            fi
+            git -C "$git_dir" cat-file -e "$ref^{commit}" 2>/dev/null || git -C "$git_dir" fetch --quiet origin \
+                || return 1
+            # A pin on a branch that was rewritten since is still fetched by its hash.
+            git -C "$git_dir" cat-file -e "$ref^{commit}" 2>/dev/null || git -C "$git_dir" fetch --quiet origin "$ref" \
+                || return 1
+        fi
+        rm -rf "${cache:?}/build/$name" && mkdir -p "$cache/build/$name" || return 1
+        git -C "$git_dir" archive --format=tar -o "$cache/build/$name.tar" "$treeish" || return 1
+        tar -xf "$cache/build/$name.tar" -C "$cache/build/$name" || return 1
+        rm -f "$cache/build/$name.tar"
+    }
+    for ((i = 0; i < ${#names[@]}; i++)); do
+        name=${names[$i]}
+        [ -f "$ext/$name/package.json" ] && [ -n "${refs[$i]}" ] \
+            && [ "$(cat "$state/$name" 2>/dev/null)" = "${refs[$i]}" ] || todo+=("$i")
     done
     ((${#todo[@]})) || return 0
     open -Ra Raycast 2>/dev/null || { echo "Raycast is not installed (Brewfile)" >&2; return 1; }
@@ -43,16 +78,12 @@ converge_raycast_extensions() {
         [ -s "$nvm_sh" ] && { export NVM_DIR="$HOME/.nvm"; . "$nvm_sh" >/dev/null 2>&1; nvm use --silent default >/dev/null 2>&1; break; }
     done
     have npm || { echo "npm is required to build the Raycast extensions" >&2; return 1; }
-    step "raycast extensions ${todo[*]} at ${ref:0:12}"
-    if [ ! -d "$src/.git" ]; then
-        mkdir -p "${src%/*}" && git clone --quiet --no-checkout "$repo" "$src" || return 1
-    fi
-    git -C "$src" cat-file -e "$ref^{commit}" 2>/dev/null || git -C "$src" fetch --quiet origin || return 1
-    git -C "$src" checkout --quiet --force --detach "$ref" || return 1
     pgrep -xq Raycast || { open -g -a Raycast && sleep 5; }
     mkdir -p "$state"
-    for name in "${todo[@]}"; do
-        if raycast_import "$src/extensions/$name"; then
+    for i in "${todo[@]}"; do
+        name=${names[$i]} ref=${refs[$i]}
+        step "raycast extension $name at ${ref:0:12}"
+        if raycast_export "$i" && raycast_import "$cache/build/$name"; then
             printf '%s\n' "$ref" >"$state/$name"
         else
             echo "raycast extension $name failed to build or import" >&2

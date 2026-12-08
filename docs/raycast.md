@@ -14,7 +14,7 @@ Cloud Sync needs Pro. So this repo does not try to write Raycast's state. Instea
 
 | Piece | Owner | How it reaches a Mac |
 |---|---|---|
-| Custom extensions (chezmoi, Shipshape, PiFi) | `~/Projects/raycast-extensions` (`justmytwospence/raycast-extensions`), pinned by commit in `home/.chezmoidata/raycast.json` | Provisioning (`run_onchange_after_69-raycast-extensions`) clones the pinned commit into `~/.cache/raycast-extensions/src`, runs `npm ci` and Raycast's own `ray develop` import, then stops it (Raycast keeps the extension). Stamps: `~/.local/state/raycast-extensions/<name>` |
+| Custom extensions (chezmoi, Shipshape, PiFi) | Each in the repository it belongs to: `raycast/chezmoi` here, `raycast/` in `justmytwospence/shipshape` and `justmytwospence/pifi`; listed in `customExtensions` in `home/.chezmoidata/raycast.json` (Shipshape and PiFi pinned by commit, chezmoi built from this repo's committed tree) | Provisioning (`run_onchange_after_69-raycast-extensions`) exports each pinned revision with `git archive` into `~/.cache/raycast-extensions/build/<name>` (Shipshape and PiFi through a partial clone in `~/.cache/raycast-extensions/repos/<name>`), runs `npm ci` and Raycast's own `ray develop` import, then stops it (Raycast keeps the extension). Stamps: `~/.local/state/raycast-extensions/<name>` |
 | Store extension inventory | `storeExtensions` in `raycast.json` (reviewed list, per host) | Installed by hand from Raycast's install page: `raycast-setup install` opens the next missing one |
 | Non-secret preferences, aliases | `raycast.json` (the intended values) | Set by hand in Raycast Settings; `raycast-setup checklist` prints them |
 | Credentials, OAuth sessions | Raycast's encrypted database, per Mac | Never in this repo; signed in per Mac |
@@ -45,10 +45,20 @@ After `chezmoi apply` (which imports the custom extensions):
 
 ## Custom extensions
 
-Source: `~/Projects/raycast-extensions/extensions/<name>`, each a standalone package in the
-layout of the Raycast Store monorepo. Develop there with `npm run dev` (Raycast then runs
-that build until the next pin bump rebuilds it); publish by pushing, then bump `ref` in
-`raycast.json` and land. A worktree never imports anything.
+Each extension lives with what it drives, as a standalone npm project in the layout of the
+Raycast Store (own `package.json`, lockfile, ESLint and Prettier):
+
+| Extension | Source | Pin |
+|---|---|---|
+| Chezmoi | `raycast/chezmoi` in this repo | none: built from the deploy checkout's committed tree, so landing a change to it rebuilds it |
+| Shipshape | `~/Projects/shipshape/raycast` | `ref` (a commit on `main`) |
+| PiFi | `~/Projects/pifi/raycast` | `ref` (a commit on `dev`; a later rewrite of `dev` still fetches it by hash) |
+
+Develop in the extension's directory with `npm ci && npm run dev` (Raycast then runs that
+build until the next rebuild); check with `npm test`, `npm run lint` and
+`npx ray build -e dist -I` (Shipshape's and PiFi's CI run the same, PiFi's also `npm run
+contract` against its protocol). For Shipshape and PiFi, push, then bump `ref` in
+`raycast.json` and land; for chezmoi, landing is enough. A worktree never imports anything.
 
 - **Chezmoi**: overview, status with scoped diffs, managed targets, verify, doctor, guarded
   apply/update, and repo commands from `~/.config/raycast-chezmoi/commands.json`: Check

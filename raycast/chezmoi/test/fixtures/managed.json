@@ -1,0 +1,122 @@
+{
+  ".Brewfile": {
+    "absolute": "/Users/alice/.Brewfile",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_Brewfile.tmpl",
+    "sourceRelative": "dot_Brewfile.tmpl"
+  },
+  ".agents": {
+    "absolute": "/Users/alice/.agents",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_agents",
+    "sourceRelative": "dot_agents"
+  },
+  ".agents/skills/agent-access": {
+    "absolute": "/Users/alice/.agents/skills/agent-access",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_agents/skills/agent-access",
+    "sourceRelative": "dot_agents/skills/agent-access"
+  },
+  ".agents/skills/terminal-browser": {
+    "absolute": "/Users/alice/.agents/skills/terminal-browser",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_agents/skills/symlink_terminal-browser.tmpl",
+    "sourceRelative": "dot_agents/skills/symlink_terminal-browser.tmpl"
+  },
+  ".chezmoiscripts/00-bootstrap.sh": {
+    "absolute": "/Users/alice/.chezmoiscripts/00-bootstrap.sh",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/.chezmoiscripts/run_onchange_before_00-bootstrap.sh.tmpl",
+    "sourceRelative": ".chezmoiscripts/run_onchange_before_00-bootstrap.sh.tmpl"
+  },
+  ".chezmoiscripts/10-brew-bundle.sh": {
+    "absolute": "/Users/alice/.chezmoiscripts/10-brew-bundle.sh",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/.chezmoiscripts/run_onchange_after_10-brew-bundle.sh.tmpl",
+    "sourceRelative": ".chezmoiscripts/run_onchange_after_10-brew-bundle.sh.tmpl"
+  },
+  ".chezmoiscripts/21-pi-models.sh": {
+    "absolute": "/Users/alice/.chezmoiscripts/21-pi-models.sh",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/.chezmoiscripts/run_onchange_after_21-pi-models.sh.tmpl",
+    "sourceRelative": ".chezmoiscripts/run_onchange_after_21-pi-models.sh.tmpl"
+  },
+  ".claude/CLAUDE.md": {
+    "absolute": "/Users/alice/.claude/CLAUDE.md",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/private_dot_claude/symlink_CLAUDE.md",
+    "sourceRelative": "private_dot_claude/symlink_CLAUDE.md"
+  },
+  ".claude/skills": {
+    "absolute": "/Users/alice/.claude/skills",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/private_dot_claude/symlink_skills",
+    "sourceRelative": "private_dot_claude/symlink_skills"
+  },
+  ".codex/AGENTS.md": {
+    "absolute": "/Users/alice/.codex/AGENTS.md",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/private_dot_codex/symlink_AGENTS.md",
+    "sourceRelative": "private_dot_codex/symlink_AGENTS.md"
+  },
+  ".codex/skills/terminal-browser": {
+    "absolute": "/Users/alice/.codex/skills/terminal-browser",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/private_dot_codex/skills/symlink_terminal-browser.tmpl",
+    "sourceRelative": "private_dot_codex/skills/symlink_terminal-browser.tmpl"
+  },
+  ".config/dotfiles/secrets.env": {
+    "absolute": "/Users/alice/.config/dotfiles/secrets.env",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_config/private_dotfiles/encrypted_private_secrets.env.age",
+    "sourceRelative": "dot_config/private_dotfiles/encrypted_private_secrets.env.age"
+  },
+  ".config/edamame/config.toml": {
+    "absolute": "/Users/alice/.config/edamame/config.toml",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_config/edamame/modify_config.toml",
+    "sourceRelative": "dot_config/edamame/modify_config.toml"
+  },
+  ".config/opencode/AGENTS.md": {
+    "absolute": "/Users/alice/.config/opencode/AGENTS.md",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_config/opencode/symlink_AGENTS.md",
+    "sourceRelative": "dot_config/opencode/symlink_AGENTS.md"
+  },
+  ".config/pi-sidebar/bluesky-app-password": {
+    "absolute": "/Users/alice/.config/pi-sidebar/bluesky-app-password",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_config/pi-sidebar/encrypted_private_bluesky-app-password.age",
+    "sourceRelative": "dot_config/pi-sidebar/encrypted_private_bluesky-app-password.age"
+  },
+  ".config/pi-sidebar/share-style.md": {
+    "absolute": "/Users/alice/.config/pi-sidebar/share-style.md",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_config/pi-sidebar/share-style.md",
+    "sourceRelative": "dot_config/pi-sidebar/share-style.md"
+  },
+  ".config/pi-sidebar/share-taste.md": {
+    "absolute": "/Users/alice/.config/pi-sidebar/share-taste.md",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_config/pi-sidebar/share-taste.md",
+    "sourceRelative": "dot_config/pi-sidebar/share-taste.md"
+  },
+  ".gemini/config/AGENTS.md": {
+    "absolute": "/Users/alice/.gemini/config/AGENTS.md",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/private_dot_gemini/config/symlink_AGENTS.md",
+    "sourceRelative": "private_dot_gemini/config/symlink_AGENTS.md"
+  },
+  ".local/bin/agent-scrub": {
+    "absolute": "/Users/alice/.local/bin/agent-scrub",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_local/bin/symlink_agent-scrub.tmpl",
+    "sourceRelative": "dot_local/bin/symlink_agent-scrub.tmpl"
+  },
+  ".pi/agent/AGENTS.md": {
+    "absolute": "/Users/alice/.pi/agent/AGENTS.md",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/private_dot_pi/private_agent/symlink_AGENTS.md",
+    "sourceRelative": "private_dot_pi/private_agent/symlink_AGENTS.md"
+  },
+  ".pi/agent/mcp.json": {
+    "absolute": "/Users/alice/.pi/agent/mcp.json",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/private_dot_pi/private_agent/symlink_mcp.json",
+    "sourceRelative": "private_dot_pi/private_agent/symlink_mcp.json"
+  },
+  ".pi/agent/settings.json": {
+    "absolute": "/Users/alice/.pi/agent/settings.json",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/private_dot_pi/private_agent/modify_settings.json",
+    "sourceRelative": "private_dot_pi/private_agent/modify_settings.json"
+  },
+  ".ssh": {
+    "absolute": "/Users/alice/.ssh",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/private_dot_ssh",
+    "sourceRelative": "private_dot_ssh"
+  },
+  ".zshrc": {
+    "absolute": "/Users/alice/.zshrc",
+    "sourceAbsolute": "/Users/alice/Projects/dotfiles/home/dot_zshrc.tmpl",
+    "sourceRelative": "dot_zshrc.tmpl"
+  }
+}

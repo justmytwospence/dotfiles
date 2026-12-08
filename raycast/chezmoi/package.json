@@ -1,0 +1,175 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "chezmoi",
+  "title": "Chezmoi",
+  "description": "Inspect, diff, verify and apply your chezmoi dotfiles, and run repository-specific commands.",
+  "icon": "extension-icon.png",
+  "author": "justmytwospence",
+  "license": "MIT",
+  "platforms": [
+    "macOS"
+  ],
+  "categories": [
+    "Developer Tools",
+    "System"
+  ],
+  "keywords": [
+    "chezmoi",
+    "dotfiles",
+    "config",
+    "dotfile",
+    "sync"
+  ],
+  "preferences": [
+    {
+      "name": "chezmoiPath",
+      "title": "chezmoi Binary",
+      "description": "Absolute path to the chezmoi binary. Leave empty to search Homebrew, ~/.local/bin, ~/bin, ~/go/bin and your login shell's PATH.",
+      "type": "textfield",
+      "required": false,
+      "placeholder": "/opt/homebrew/bin/chezmoi"
+    },
+    {
+      "name": "editorApp",
+      "title": "Editor",
+      "description": "Application used to open source files. Falls back to the default application for the file type.",
+      "type": "appPicker",
+      "required": false
+    },
+    {
+      "name": "terminalApp",
+      "title": "Terminal",
+      "description": "Terminal used by custom commands in terminal mode, and to open the source directory. Ghostty, Terminal and iTerm are supported; other apps get the command copied to the clipboard.",
+      "type": "appPicker",
+      "required": false,
+      "default": "Ghostty"
+    },
+    {
+      "name": "customCommandsFile",
+      "title": "Custom Commands File",
+      "description": "JSON file describing repository-specific commands. See the README for the format.",
+      "type": "textfield",
+      "required": false,
+      "default": "~/.config/raycast-chezmoi/commands.json"
+    },
+    {
+      "name": "diffExcludeTypes",
+      "title": "Diff Exclude Types",
+      "description": "Comma-separated chezmoi entry types left out of diffs (all, dirs, files, remove, scripts, symlinks, always, encrypted, externals, templates). Encrypted entries are always excluded.",
+      "type": "textfield",
+      "required": false,
+      "default": "encrypted"
+    },
+    {
+      "name": "hiddenTargets",
+      "title": "Hidden Diff Targets",
+      "description": "Comma-separated glob patterns (for example ~/.ssh/**, *.env). Matching targets never show a diff.",
+      "type": "textfield",
+      "required": false
+    },
+    {
+      "name": "redactDiffs",
+      "title": "Diff Redaction",
+      "label": "Redact secret-looking values in diffs",
+      "description": "Replaces values after password, token, secret and similar keys, PEM blocks and long high-entropy strings with a placeholder.",
+      "type": "checkbox",
+      "required": false,
+      "default": true
+    },
+    {
+      "name": "excludeScriptsFromApply",
+      "title": "Scripts",
+      "label": "Exclude scripts from apply and update",
+      "description": "Pass --exclude scripts to chezmoi apply and chezmoi update.",
+      "type": "checkbox",
+      "required": false,
+      "default": false
+    },
+    {
+      "name": "excludeScriptsFromVerify",
+      "title": "Verify",
+      "label": "Exclude scripts from verify",
+      "description": "Pass --exclude scripts to chezmoi verify and to the status listing shown after a failed verify.",
+      "type": "checkbox",
+      "required": false,
+      "default": false
+    }
+  ],
+  "commands": [
+    {
+      "name": "overview",
+      "title": "Show Overview",
+      "subtitle": "Chezmoi",
+      "description": "Source directory, working tree state, managed entries and drift at a glance.",
+      "mode": "view"
+    },
+    {
+      "name": "status",
+      "title": "Show Status",
+      "subtitle": "Chezmoi",
+      "description": "Targets that differ from their source, with diffs and per-target apply.",
+      "mode": "view"
+    },
+    {
+      "name": "managed",
+      "title": "Browse Managed Files",
+      "subtitle": "Chezmoi",
+      "description": "Search every managed target and open its source file.",
+      "mode": "view"
+    },
+    {
+      "name": "verify",
+      "title": "Verify Targets",
+      "subtitle": "Chezmoi",
+      "description": "Check that every target matches its source and list the ones that do not.",
+      "mode": "view"
+    },
+    {
+      "name": "doctor",
+      "title": "Run Doctor",
+      "subtitle": "Chezmoi",
+      "description": "Run chezmoi doctor and browse the checks by result.",
+      "mode": "view"
+    },
+    {
+      "name": "apply",
+      "title": "Apply Changes",
+      "subtitle": "Chezmoi",
+      "description": "Review what will change, then run chezmoi apply with live output.",
+      "mode": "view"
+    },
+    {
+      "name": "update",
+      "title": "Update from Git",
+      "subtitle": "Chezmoi",
+      "description": "Check the working tree, then run chezmoi update with live output.",
+      "mode": "view"
+    },
+    {
+      "name": "custom-commands",
+      "title": "Run Custom Commands",
+      "subtitle": "Chezmoi",
+      "description": "Repository-specific commands defined in a JSON file, with arguments and terminal support.",
+      "mode": "view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^2.14.1",
+    "@raycast/utils": "^2.3.3"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "^2.2.0",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "eslint": "^9",
+    "prettier": "^3",
+    "typescript": "^5"
+  },
+  "scripts": {
+    "build": "ray build",
+    "dev": "ray develop",
+    "lint": "ray lint",
+    "fix-lint": "ray lint --fix",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test test/*.test.ts"
+  }
+}
