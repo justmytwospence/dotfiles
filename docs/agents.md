@@ -165,6 +165,15 @@ which merges what immediate `~/Projects/*` checkouts still carry (`.pi/`,
 repository copies Git does not track; tracked copies stay until the repository
 commits their removal. A second apply changes nothing.
 
+Pi sessions get one way to start and message other sessions. pi-herdr's
+orchestration (`herdr` spawn, send, interrupt, close) is on by default, and
+chezmoi deploys `~/.pi/agent/pifi.json` with `"orchestration": false`, which
+leaves out PiFi's `pifi_start_session`, `pifi_stop_session` and `pifi_send`. A
+project moves to PiFi's with two machine-local files in its project settings
+directory: `pifi.json` with `"orchestration": true` and `pi-herdr.json` with
+`"orchestration": false` (herdr's crew and terminal features stay). Both apply
+when Pi starts or reloads.
+
 Chezmoi owns generic defaults in `home/.chezmoidata/agent_dirs.json` and the
 global harness settings. Pi's directory guard is enabled on every host: the
 checkout is readable/writable, other private roots require grants, writes
