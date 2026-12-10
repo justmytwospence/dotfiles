@@ -141,6 +141,20 @@ class PiFamilies(unittest.TestCase):
         self.assertIn("openai/gpt-7-sol", out["enabledModels"])
         self.assertEqual(a.merge_pi_settings(copy.deepcopy(out), self.managed, registry=registry), out)
 
+    def test_google_ai_ultra_models_advance_and_ignore_aliases(self):
+        google = ["google-ai-ultra/gemini-4-" + name for name in ("carbon", "neon", "hydrogen")]
+        google.append("google-ai-ultra/gemini-3.5-flash-lite")
+        self.assertTrue(set(google) <= set(self.base))
+        registry = {"google-ai-ultra": [{"id": "gemini-4.1-neon"}, {"id": "gemini-flash-lite-latest"},
+                                        {"id": "gemini-3.6-flash-lite"}],
+                    "google": [{"id": "gemini-5-carbon"}]}
+        out, notes = self.resolve(registry=registry)
+        self.assertEqual(notes, [])
+        self.assertIn("google-ai-ultra/gemini-4.1-neon", out)
+        self.assertIn("google-ai-ultra/gemini-3.6-flash-lite", out)
+        self.assertIn("google-ai-ultra/gemini-4-carbon", out)
+        self.assertNotIn("google-ai-ultra/gemini-flash-lite-latest", out)
+
     def test_floor_and_ambiguity(self):
         out, _ = self.resolve(["openai/gpt-7-sol"], {"openai": [{"id": "gpt-6.9-sol"}]})
         self.assertIn("openai/gpt-7-sol", out)

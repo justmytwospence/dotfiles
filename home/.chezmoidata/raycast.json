@@ -51,7 +51,7 @@
     ],
     "notRecommended": [
       {"id": "abielzulio/chatgpt", "why": "Redundant: needs a paid OpenAI API key; the ChatGPT app and Raycast AI already cover it."},
-      {"id": "EvanZhouDev/raycast-gemini", "why": "Redundant: needs a Gemini API key; Google models were dropped from the agent setup."},
+      {"id": "EvanZhouDev/raycast-gemini", "why": "Redundant: needs a Gemini API key; Gemini runs in pi and opencode on the Google AI Ultra plan."},
       {"id": "lardissone/raindrop-io", "why": "Redundant: bookmarks live in Karakeep."},
       {"id": "destiner/netlify", "why": "Unused: deployments are on Vercel and Cloudflare."},
       {"id": "Keyruu/zen-browser", "why": "Zen Browser is not installed."},

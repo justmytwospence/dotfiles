@@ -221,7 +221,10 @@ class RenderedModels(unittest.TestCase):
         self.assertTrue(expected <= set(settings["enabledModels"]))
         selectors = settings["_enabledModelFamilies"]
         self.assertEqual(selectors["version"], 1)
-        self.assertEqual([x["provider"] for x in selectors["families"]], ["openai"] * 3)
+        self.assertEqual([x["provider"] for x in selectors["families"]], ["openai"] * 3 + ["google-ai-ultra"] * 4)
+        for spec, family in zip(selectors["families"][3:], ("carbon", "neon", "hydrogen", "flash-lite")):
+            self.assertIsNotNone(re.fullmatch(spec["pattern"], "gemini-4-" + family))
+            self.assertIsNone(re.fullmatch(spec["pattern"], "gemini-" + family + "-latest"))
         for spec, family in zip(selectors["families"], ("astra", "terra", "sol")):
             self.assertIsNotNone(re.fullmatch(spec["pattern"], "gpt-6.2-" + family))
             self.assertIsNone(re.fullmatch(spec["pattern"], "gpt-6.2-" + family + "-mini"))

@@ -126,6 +126,15 @@ reaches all five.
   terms reserve OAuth for "ordinary use of Claude Code and other native Anthropic
   applications", and unmasked third-party traffic bills to extra usage at API rates,
   which is what you see if a plugin stops working after an upstream change.
+  Google: pi and opencode sign in natively with the Google AI Ultra plan (pilot
+  through 2027-01-09; https://ai.dev/connect): pi `/login google-ai-ultra`
+  (provider `google-ai-ultra`, pi 1.9+), opencode `/connect`, Google AI Ultra plan
+  (provider `google-ai-plan`, opencode 2.5+). It is a separate monthly allowance,
+  not Antigravity's, and Google ends the sign-in every 7 days. Never reuse an
+  Antigravity login or plugin (the retired antigravity-auth): that breaks
+  Antigravity's terms. The sign-in is bound to the machine that made it, so sign in
+  on each host; on the NUC, forward the callback port or paste the final
+  `http://127.0.0.1:...` URL back.
 
 ## Bitwarden credentials
 
