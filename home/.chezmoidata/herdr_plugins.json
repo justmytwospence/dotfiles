@@ -3,7 +3,7 @@
     {
       "_comment": "herdr-plugins: git-status, undo, cycle, worktree-reaper and agentbox share one repo; keep their refs equal.",
       "spec": "justmytwospence/herdr-plugins/git-status",
-      "ref": "58532419a9b660c8ffe62021f9503b253f6b831f",
+      "ref": "20eadefab4fb76bfca39802ce4fa238af58c7871",
       "hosts": ["mac-pro", "mac-air", "nuc"]
     },
     {
@@ -13,18 +13,18 @@
     },
     {
       "spec": "justmytwospence/herdr-plugins/undo",
-      "ref": "58532419a9b660c8ffe62021f9503b253f6b831f",
+      "ref": "20eadefab4fb76bfca39802ce4fa238af58c7871",
       "hosts": ["mac-pro", "mac-air", "nuc"]
     },
     {
       "spec": "justmytwospence/herdr-plugins/cycle",
-      "ref": "58532419a9b660c8ffe62021f9503b253f6b831f",
+      "ref": "20eadefab4fb76bfca39802ce4fa238af58c7871",
       "hosts": ["mac-pro", "mac-air", "nuc"]
     },
     {
       "_comment": "Macs only: the NUC's PiFi host agents run Pi in worktrees herdr cannot see, so it could not tell whether anything works there.",
       "spec": "justmytwospence/herdr-plugins/worktree-reaper",
-      "ref": "58532419a9b660c8ffe62021f9503b253f6b831f",
+      "ref": "20eadefab4fb76bfca39802ce4fa238af58c7871",
       "hosts": ["mac-pro", "mac-air"]
     },
     {
@@ -53,7 +53,7 @@
     },
     {
       "spec": "justmytwospence/herdr-plugins/agentbox",
-      "ref": "58532419a9b660c8ffe62021f9503b253f6b831f",
+      "ref": "20eadefab4fb76bfca39802ce4fa238af58c7871",
       "hosts": ["nuc"]
     }
   ]
