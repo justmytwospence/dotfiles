@@ -41,3 +41,4 @@
 - Be concise. Skip preambles and summaries unless asked.
 - Deliver summaries and reports directly in the session. Do not create local report artifacts (such as summary or report files) unless explicitly requested.
 - No emojis in code or documentation.
+- Text I will paste somewhere else (an email, a Slack or chat message, a PR or issue body, a form field) goes in a fenced block with no language, exactly as it should arrive: never a blockquote (its `>` markers are copied too), each paragraph or list item on one source line with no hand wrapping, a blank line between paragraphs, and Markdown only where the destination renders it. One block per field: a subject line in its own block, outside the body. In Pi, `/yank` (pi-copy) copies the block's source to the clipboard; selecting it in the terminal instead copies a line break wherever the screen wrapped.
