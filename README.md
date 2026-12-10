@@ -67,14 +67,12 @@ Linux hosts install chezmoi to `~/.local/bin`, pinned:
 
 ## Daily workflow
 
-- `$HOME` tracks committed `main`. Make each change in its own worktree
-  (`.worktrees/<branch>`: `git worktree add`, or herdr `prefix+G` to work in it yourself), commit it, check it with `bin/check`
-  (tests plus the list of targets it changes, without touching `$HOME`; `bin/test` runs just the tests) and land it
-  with `bin/land`: rebase, check, fast-forward `main`, push, apply, sync the NUC, remove the worktree unless it has a herdr space.
-  Sessions land one at a time, so parallel worktrees integrate by rebasing. Apply
-  refuses a worktree or uncommitted source (`home/lib/apply_guard.sh`;
-  `DOTFILES_ALLOW_DIRTY_APPLY=1` overrides once). A quick edit straight on `main`
-  (`chezmoi edit ~/.zshrc`) is committed, then published with `bin/land main`.
+- `$HOME` tracks committed `main`. Every change is committed directly on `main`
+  (no branches or worktrees), checked with `bin/check` (tests plus the list of targets it
+  changes, without touching `$HOME`; `bin/test` runs just the tests) and published with
+  `bin/land main`: check, push, apply, sync the NUC. Sessions land one at a time. Apply
+  refuses uncommitted source (`home/lib/apply_guard.sh`; `DOTFILES_ALLOW_DIRTY_APPLY=1`
+  overrides once).
   Never edit the copies in `$HOME`: the next apply replaces them.
 - Other hosts: `chezmoi update` (git pull, then apply; each provisioning script whose
   inputs changed reruns and acts only where the host differs, however long the host was away). Agents follow [project policy and sync workflow](AGENTS.md#machine-synchronization)
