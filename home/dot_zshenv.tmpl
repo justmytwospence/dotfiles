@@ -104,6 +104,10 @@ fi
 # `ssh host cmd` run, not just interactive shells. The dotfiles copy is age-encrypted and
 # decrypted by chezmoi where the key has been copied (README "Secrets").
 [[ -r $HOME/.config/dotfiles/secrets.env ]] && source $HOME/.config/dotfiles/secrets.env
+# Retired 2026-12-10: the Bluesky app password was an environment variable until 413cb28,
+# and processes started before then (a long-lived herdr server) still hand it to every new
+# pane. pi-sidebar reads ~/.config/pi-sidebar/bluesky-app-password instead.
+unset PI_SIDEBAR_BLUESKY_APP_PASSWORD
 
 # pi-sidebar share notes: what is worth sharing, and how drafts are written (every host).
 export PI_SIDEBAR_SHARE_TASTE=$HOME/.config/pi-sidebar/share-taste.md
