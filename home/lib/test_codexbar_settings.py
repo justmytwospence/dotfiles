@@ -138,6 +138,8 @@ class Manifest(unittest.TestCase):
             "codex": {"enabled": True, "cookieSource": "off"},
             "claude": {"enabled": True, "source": "cli"},
             "antigravity": {"enabled": True, "source": "oauth"},
+            "gemini": {"enabled": True, "source": "web", "cookieSource": "auto"},
+            "googledeveloper": {"enabled": True, "cookieSource": "auto"},
             "muse": {"enabled": True, "cookieSource": "auto", "workspaceID": "1533933215445498"},
             "typesafe": {"enabled": True, "cookieSource": "auto", "accentColor": "#111111"},
         })
@@ -151,11 +153,12 @@ class Manifest(unittest.TestCase):
         baseline = {"lines": [
             [icon, percent("session"), conditional(3), conditional(1)],
             [percent("weekly"), conditional(4), conditional(2)]]}
-        for pid in ("claude", "antigravity", "muse"):
+        for pid in ("claude", "antigravity", "gemini", "muse"):
             self.assertEqual(layout["overrides"][pid], baseline)
         self.assertEqual(layout["overrides"]["codex"], {"lines": [
             [icon, percent("weekly"), conditional(4), conditional(2)]]})
-        self.assertEqual(layout["overrides"]["typesafe"], {"lines": [[icon, {"balance": {}}]]})
+        for pid in ("googledeveloper", "typesafe"):
+            self.assertEqual(layout["overrides"][pid], {"lines": [[icon, {"balance": {}}]]})
         refs = {token["conditional"]["id"] for value in layout["overrides"].values()
                 for row in value["lines"] for token in row if "conditional" in token}
         self.assertEqual(refs, set(IDS))
@@ -279,6 +282,9 @@ class Manifest(unittest.TestCase):
             ("codex", "cookieSource"): (True, [], {}, "manual", SENTINEL),
             ("claude", "source"): (True, [], {}, "auto", "oauth", SENTINEL),
             ("antigravity", "source"): (True, [], {}, "cli", SENTINEL),
+            ("gemini", "source"): (True, [], {}, "cli", "auto", "oauth", SENTINEL),
+            ("gemini", "cookieSource"): (True, [], {}, "manual", SENTINEL),
+            ("googledeveloper", "cookieSource"): (True, [], {}, "manual", SENTINEL),
             ("muse", "workspaceID"): (1533933215445498, "", "-1", "123x", "1" * 33, None),
             ("typesafe", "accentColor"): ("111111", "#123", "#GGGGGG", True, None),
         }
@@ -354,7 +360,7 @@ class Config(unittest.TestCase):
         merged = c.merge_config(live, providers)
         self.assertEqual(live, before)
         self.assertEqual([entry["id"] for entry in merged["providers"]],
-                         ["unmanaged", "muse", "codex", "claude", "antigravity", "typesafe"])
+                         ["unmanaged", "muse", "codex", "claude", "antigravity", "gemini", "googledeveloper", "typesafe"])
         self.assertEqual(merged["rootExtension"], before["rootExtension"])
         by_id = {entry["id"]: entry for entry in merged["providers"]}
         self.assertEqual(by_id["unmanaged"], before["providers"][0])

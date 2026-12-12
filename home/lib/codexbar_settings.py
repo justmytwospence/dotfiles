@@ -24,7 +24,7 @@ from xml.parsers.expat import ExpatError
 
 
 DOMAIN = "com.steipete.codexbar"
-PROVIDERS = ("codex", "claude", "antigravity", "muse", "typesafe")
+PROVIDERS = ("codex", "claude", "antigravity", "gemini", "googledeveloper", "muse", "typesafe")
 RULE_IDS = tuple(f"7F3A2C10-5E5B-4C1E-9A11-5E55105E000{i}" for i in range(1, 5))
 BOOL_KEYS = frozenset("""
 statusChecksEnabled sessionQuotaNotificationsEnabled quotaWarningNotificationsEnabled
@@ -134,10 +134,12 @@ def load_settings(path: Path) -> dict:
     fields = {
         "codex": {"enabled", "cookieSource"}, "claude": {"enabled", "source"},
         "antigravity": {"enabled", "source"},
+        "gemini": {"enabled", "source", "cookieSource"},
+        "googledeveloper": {"enabled", "cookieSource"},
         "muse": {"enabled", "cookieSource", "workspaceID"},
         "typesafe": {"enabled", "cookieSource", "accentColor"},
     }
-    sources = {"claude": "cli", "antigravity": "oauth"}
+    sources = {"claude": "cli", "antigravity": "oauth", "gemini": "web"}
     for pid, entry in providers.items():
         _keys(entry, fields[pid], f"providers.{pid}")
         for key, value in entry.items():

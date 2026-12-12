@@ -50,7 +50,7 @@ Before changing this repo or applying its configuration, read `.agents/skills/ch
 | `~/.config/ttt/settings.json` | `dot_config/ttt/settings.managed.json`: recursive managed-wins merge |
 | `~/.config/zellij/config.kdl` (Macs) | `dot_config/zellij/config.managed.kdl` through `lib/zellij_config.py`: managed top-level settings win, blocks whole; what Zellij's settings screen saves otherwise stays |
 | `~/.claude.json`, `~/.codex/config.toml`, `~/.gemini/config/mcp_config.json`, `~/.config/mcp/mcp.json` | `dot_config/mcp/mcp.managed.json` (`hosts` gates a server per machine), plus explicit pins in the merge library; unrelated application state survives |
-| CodexBar config and `com.steipete.codexbar` preferences (Macs) | `.chezmoidata/codexbar.json`: explicit non-secret preferences, five provider entries and layout rules win; credentials and unrelated state survive through `lib/codexbar_settings.py`, not a `modify_*` target |
+| CodexBar config and `com.steipete.codexbar` preferences (Macs) | `.chezmoidata/codexbar.json`: explicit non-secret preferences, managed provider entries and layout rules win; credentials and unrelated state survive through `lib/codexbar_settings.py`, not a `modify_*` target |
 | `com.superlogical.rex` preferences (Macs) | `.chezmoidata/rex.json`: allowlisted typed keys only, through `lib/rex_settings.py`; identities, host records, sessions, credentials and other runtime state remain local |
 
 - A file its program rewrites (a settings panel, a saved preference) is never a plain target: every apply would stop on it. Leave it untracked and put the default in the program, or, when a few keys must be the same on every machine, give it a `modify_` merge. `~/.pi/agent/pi-cc-render.json` is untracked for this reason.
