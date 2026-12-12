@@ -15,6 +15,10 @@
     "output: https://developers.openai.com/api/docs/models/gpt-6.2-astra and",
     "https://developers.openai.com/api/docs/models/gpt-6.2-sol. The historical test",
     "is not evidence for 6.2. Review exact overrides as the catalogue changes.",
+    "6.3 Astra is explicitly registered until Pi's catalogue includes it. Its",
+    "922,000 input and 128,000 output limits and prices are documented at",
+    "https://developers.openai.com/api/docs/models/gpt-6.3-astra. This declares",
+    "API capabilities, not verified ChatGPT subscription entitlement.",
     "",
     "No meta block: since 2026-10 Meta rejects Muse Code subscription keys from",
     "any client but Muse Code (403 client_attestation_denied), and Wonder Full is",
@@ -37,6 +41,22 @@
   ],
   "providers": {
     "openai": {
+      "models": [
+        {
+          "id": "gpt-6.3-astra",
+          "name": "GPT-6.3 Astra",
+          "api": "openai-responses",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 922000,
+          "maxTokens": 128000,
+          "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max" },
+          "cost": {
+            "input": 8, "output": 40, "cacheRead": 0.4, "cacheWrite": 10,
+            "tiers": [{ "inputTokensAbove": 272000, "input": 16, "output": 60, "cacheRead": 0.8, "cacheWrite": 20 }]
+          }
+        }
+      ],
       "modelOverrides": {
         "gpt-6-astra": { "contextWindow": 922000 },
         "gpt-6.1-sol": { "contextWindow": 922000 },

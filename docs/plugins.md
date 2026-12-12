@@ -28,10 +28,17 @@ hand; reload Pi or start a new session to consume them. Existing sessions are no
 forced to switch.
 
 This is offline last-known catalog evidence, not the complete extension registry or
-proof of account entitlement. Pi must first refresh its catalog, then dotfiles must
-converge. A missing or invalid cache falls back to the baseline or a newer live
+proof of account entitlement. Pi must first refresh its catalog (`pi update --models`),
+then dotfiles must converge (`bin/converge pi-models`); no background watcher connects
+these steps. A missing or invalid cache falls back to the baseline or a newer live
 choice, without downgrading. Context overrides in `models.json` apply to exact
 releases only; review official input limits before adding overrides for new IDs.
+
+Astra 6.3 is explicitly registered in `models.json` because Pi's refreshed catalog
+still lacks it. The baseline selects it even without a catalog entry. Its limits
+and prices come from [OpenAI's model documentation](https://developers.openai.com/api/docs/models/gpt-6.3-astra),
+not a subscription endpoint test. Future catalog releases still advance the family
+slot automatically on convergence; the explicit entry does not pin the selector.
 
 ## Pins
 

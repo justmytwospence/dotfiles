@@ -216,7 +216,7 @@ class RenderedModels(unittest.TestCase):
     def test_enabled_models_and_baseline_load(self):
         settings = json.loads((ROOT / "private_dot_pi/private_agent/settings.managed.json").read_text())
         self.assertEqual((settings["defaultProvider"], settings["defaultModel"], settings["defaultThinkingLevel"]), ("anthropic", "claude-opus-5-5", "medium"))
-        expected = {"anthropic/claude-opus-5-5", "openai/gpt-6.2-astra", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "mtplx/" + INKLING}
+        expected = {"anthropic/claude-opus-5-5", "openai/gpt-6.3-astra", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "mtplx/" + INKLING}
         expected.update(m["provider"] + "/" + m["id"] for m in manifest())
         self.assertTrue(expected <= set(settings["enabledModels"]))
         selectors = settings["_enabledModelFamilies"]
@@ -228,7 +228,13 @@ class RenderedModels(unittest.TestCase):
         for spec, family in zip(selectors["families"], ("astra", "terra", "sol")):
             self.assertIsNotNone(re.fullmatch(spec["pattern"], "gpt-6.2-" + family))
             self.assertIsNone(re.fullmatch(spec["pattern"], "gpt-6.2-" + family + "-mini"))
-        overrides = json.loads((ROOT / "private_dot_pi/private_agent/models.json").read_text())["providers"]["openai"]["modelOverrides"]
+        openai = json.loads((ROOT / "private_dot_pi/private_agent/models.json").read_text())["providers"]["openai"]
+        astra = next(m for m in openai["models"] if m["id"] == "gpt-6.3-astra")
+        self.assertEqual(astra["api"], "openai-responses")
+        self.assertEqual((astra["contextWindow"], astra["maxTokens"]), (922000, 128000))
+        self.assertEqual(astra["thinkingLevelMap"], {"off": None, "minimal": None, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"})
+        self.assertEqual(astra["cost"]["tiers"], [{"inputTokensAbove": 272000, "input": 16, "output": 60, "cacheRead": 0.8, "cacheWrite": 20}])
+        overrides = openai["modelOverrides"]
         for model in ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"):
             self.assertEqual(overrides[model], {"contextWindow": 922000})
         self.assertFalse(any(model.startswith("google/antigravity-") for model in settings["enabledModels"]))
