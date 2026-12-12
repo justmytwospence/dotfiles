@@ -125,42 +125,47 @@ def run_modify(source: Path) -> None:
     sys.stdout.write(merge(sys.stdin.read(), managed))
 
 
-# Ghostty palette -> Zellij theme, with the UI roles of Zellij's built-in `ansi` theme
-# (zellij-utils/assets/themes/ansi.kdl): "bg"/"fg" are the terminal background and
-# foreground, numbers are palette entries.
+# Ghostty palette -> Zellij themes, passthrough: every UI color is an ANSI index (0-15), so
+# the terminal's own palette decides it, as vim's ansi.vim and ttt's ansi.json do. The roles
+# are the ones both Ghostty palettes keep: 0 and 8 background shades (8 also borders), 7 dim
+# text, 15 strong text, the rest accents. Only the default foreground and background ("fg",
+# "bg") are spelled out, because Zellij has no "terminal default" color and the Zellij
+# terminal paints its window with them; they and terminal_colors (the palette itself, which
+# only the Zellij terminal reads) are all that differs between the dark and light theme.
+# tmux's colors where it had them: the current tab is black on blue, the focused pane's frame
+# blue, and yellow while a mode (the Ctrl-b prefix) is active.
 ROLES = [
+    # component, base, background, emphasis 0-3
     ("text_unselected", "fg", "bg", 9, 6, 2, 5),
     ("text_selected", 15, 8, 9, 6, 2, 5),
-    ("ribbon_unselected", 0, 7, 1, 15, 4, 5),
-    ("ribbon_hover", 0, 15, 1, 8, 4, 5),
-    ("ribbon_selected", 0, 2, 1, 9, 5, 4),
+    ("ribbon_unselected", 15, 8, 9, 15, 4, 5),
+    ("ribbon_hover", 15, 0, 9, 15, 4, 1),
+    ("ribbon_selected", 0, 4, 1, 0, 0, 1),
     ("table_title", 2, "bg", 9, 6, 2, 5),
     ("table_cell_unselected", "fg", "bg", 9, 6, 2, 5),
     ("table_cell_selected", 15, 8, 9, 6, 2, 5),
     ("list_unselected", "fg", "bg", 9, 6, 2, 5),
     ("list_selected", 15, 8, 9, 6, 2, 5),
     ("frame_unselected", 8, "bg", 9, 6, 5, 0),
-    ("frame_selected", 2, "bg", 9, 6, 5, 0),
-    ("frame_highlight", 9, "bg", 5, 9, 9, 9),
+    ("frame_selected", 4, "bg", 9, 6, 5, 0),
+    ("frame_highlight", 3, "bg", 5, 9, 3, 3),
     ("exit_code_success", 2, "bg", 6, 0, 5, 4),
     ("exit_code_error", 1, "bg", 3, 0, 0, 0),
 ]
 PLAYERS = (5, 4, 6, 3, 2, 1, 13, 12, 14, 11)
 ANSI = ("black", "red", "green", "yellow", "blue", "magenta", "cyan", "white")
 THEMES_HEADER = """\
-// Zellij themes matching Ghostty's custom-dark and custom-light (dot_config/ghostty/themes) --
-// managed in dotfiles (chezmoi source: home/dot_config/zellij/themes/custom.kdl).
-// config.kdl switches between them with the terminal's appearance (theme_dark/theme_light).
+// Zellij themes for Ghostty's custom-dark (Tomorrow Night) and custom-light (Selenized
+// light) -- managed in dotfiles (chezmoi source: home/dot_config/zellij/themes/custom.kdl).
+// config.kdl switches between them with the appearance (theme_dark/theme_light).
 //
 // Generated: after changing a Ghostty palette, run `python3 home/lib/zellij_config.py
 // themes` from the checkout root (lib/test_zellij_config.py fails until you do).
 //
-// The UI roles are Zellij's built-in `ansi` theme (bars and frames drawn from the 16 ANSI
-// colors, the roles the palettes are laid out for, as in vim's ansi.vim and ttt's
-// ansi.json), written out in RGB: plain backgrounds are the terminal background, so bars
-// and frame titles blend into it as herdr's "terminal" theme did. terminal_colors is the
-// palette itself, which only the Zellij terminal (Zellij.app) paints; inside Ghostty,
-// Ghostty's own palette is used.
+// Passthrough: every UI color is an ANSI index, so the terminal's palette decides it (in
+// Ghostty, Ghostty's; in Zellij.app, terminal_colors below). Only the default foreground and
+// background are spelled out: Zellij has no "terminal default" color, and Zellij.app paints
+// its window with them. The roles and their reasons are in home/lib/zellij_config.py.
 """
 
 
@@ -180,7 +185,12 @@ def themes(source: Path) -> str:
         palette, named = ghostty_palette(source / "dot_config/ghostty/themes" / name)
 
         def color(role):
-            return '"%s"' % {"bg": named["background"], "fg": named["foreground"]}.get(role, palette.get(role))
+            if role in ("bg", "fg"):
+                return '"%s"' % named["background" if role == "bg" else "foreground"]
+            return str(role)
+
+        def rgb(index):  # terminal_colors cannot be indices: they define them
+            return '"%s"' % palette[index]
 
         out.append(f"    {name} {{")
         for component, base, background, *emphasis in ROLES:
@@ -193,8 +203,8 @@ def themes(source: Path) -> str:
         out += [f"            player_{i} {color(p)}" for i, p in enumerate(PLAYERS, 1)]
         out.append("        }")
         out.append("        terminal_colors {")
-        out += [f"            {n} {color(i)}" for i, n in enumerate(ANSI)]
-        out += [f"            bright_{n} {color(i + 8)}" for i, n in enumerate(ANSI)]
+        out += [f"            {n} {rgb(i)}" for i, n in enumerate(ANSI)]
+        out += [f"            bright_{n} {rgb(i + 8)}" for i, n in enumerate(ANSI)]
         out.append("        }")
         out.append("    }")
     out.append("}")

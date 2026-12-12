@@ -137,9 +137,9 @@ starts. Resurrection covers you either way.
 Provisioning (`converge/zellij-app.sh`) keeps `~/Applications/Zellij.app` at Homebrew's
 zellij release, installing it again after each `brew upgrade` (quit the running app from
 its menu to pick it up; sessions keep running). The window copies Ghostty's: JetBrains Mono
-14, the same padding, 0.88 opacity with blur, block cursor, both Option keys as Alt; its
-colors are the Ghostty `custom-dark`/`custom-light` palettes and follow macOS appearance.
-`Cmd-C`/`Cmd-V` copy and paste, `Cmd-Enter` (or F11) is fullscreen, `Cmd`-click opens links.
+14, the same padding, 0.88 opacity with blur, block cursor, both Option keys as Alt, and
+Ghostty's colors (below). `Cmd-C`/`Cmd-V` copy and paste, `Cmd-Enter` (or F11) is
+fullscreen, `Cmd`-click opens links.
 
 The menu bar icon is the machine's inbox: its badge counts what needs you in every session,
 a click opens the inbox and the session list, and its menu pauses notifications.
@@ -148,6 +148,28 @@ the app, so keep it running while you work in Ghostty too, and check that it rep
 sessions you have open there. Two manual steps: add Zellij.app to **System Settings > General
 > Login Items**, and set its notification style to Persistent if you want herdr-native-notify's
 behaviour. `zellij terminal --inbox` toggles the inbox panel, for a Raycast hotkey.
+
+## Colors
+
+The same as Ghostty and herdr: Selenized light (`custom-light`) when macOS is light,
+Tomorrow Night (`custom-dark`) when it is dark, switching with it. The Zellij themes are
+passthrough, like vim's `ansi` scheme and ttt's: every bar, tab, frame and list color is an
+ANSI index, so the terminal's palette decides it, with the roles both palettes keep (0 and
+8 background shades, 7 dim text, 15 strong text; tmux's black-on-blue current tab, blue
+focused frame, yellow while the prefix is active). Only the default foreground and
+background are spelled out, since Zellij has no "terminal default" color. In Ghostty that is
+all there is to it: Ghostty switches its palette. Zellij.app is its own terminal, so the two
+themes also carry the palettes (`terminal_colors`), and the window paints whichever theme
+the session is on.
+
+Which theme that is, Zellij learns from the terminal: Ghostty reports its appearance,
+Zellij.app does not (Zellij 0.46.1 and its current main), so its sessions would stay dark.
+A small LaunchAgent, `com.spencerboucher.zellij-appearance` (`~/.local/bin/zellij-appearance
+watch`), sets every running session to macOS's appearance when the appearance changes, and
+each new session as it starts (within a second; a new window can flash dark). It starts no
+process while nothing changes. `zellij-appearance` alone does one pass by hand. Sessions it
+set no longer take the terminal's report, which changes nothing as long as Ghostty follows
+macOS too; the palette's "Dark/light theme (toggle)" overrides it until the next switch.
 
 ## What you lose against herdr
 
@@ -184,10 +206,11 @@ behaviour. `zellij terminal --inbox` toggles the inbox panel, for a Raycast hotk
 | Settings | `dot_config/zellij/config.managed.kdl` | merged into `~/.config/zellij/config.kdl` by `modify_config.kdl` (`lib/zellij_config.py`): every top-level setting there wins, blocks whole; anything else the settings screen saves is kept, below a marker. Saving a managed setting from the settings screen works until the next apply. |
 | Keys | `dot_config/zellij/keybinds/tmux.kdl` | a keybinding preset; reloaded live |
 | Themes | `dot_config/zellij/themes/custom.kdl` | generated from Ghostty's palettes: `python3 home/lib/zellij_config.py themes` |
+| Light/dark | `dot_local/bin/executable_zellij-appearance`, `private_Library/private_LaunchAgents/com.spencerboucher.zellij-appearance.plist.tmpl` | log: `~/Library/Logs/zellij-appearance.log` |
 | Helpers | `dot_local/bin/executable_zj`, `executable_zellij-resurrect` | `zj --help` |
 | zsh | `dot_zsh/prompt.zsh` (OSC 133 marks), `dot_zsh/directory_tracking.zsh` (tab names), `dot_zshenv.tmpl` (images and links in Zellij.app) | only active in Zellij |
 | Agent skill | `dot_agents/skills/zellij/SKILL.md` | |
-| Zellij.app | `.chezmoitemplates/converge/zellij-app.sh` | reruns when zellij's version changes |
+| Zellij.app | `.chezmoitemplates/converge/zellij-app.sh` | reruns when zellij's version or the light/dark agent changes |
 
 Zellij reloads config, keys and themes when the files change; layouts and plugin aliases
 need a new session. Tests: `bin/test test_zellij_config test_zsh_config`.

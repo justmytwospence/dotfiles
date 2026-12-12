@@ -1,7 +1,7 @@
 {{- $body := includeTemplate ".chezmoitemplates/converge/zellij-app.sh" . -}}
 {{- if trim $body -}}
 {{ template "converge/head.sh" . }}
-# inputs: {{ if stat "/opt/homebrew/bin/zellij" }}{{ output "/opt/homebrew/bin/zellij" "--version" | trim }}{{ end }}
+# inputs: {{ if stat "/opt/homebrew/bin/zellij" }}{{ output "/opt/homebrew/bin/zellij" "--version" | trim }}{{ end }} {{ include "private_Library/private_LaunchAgents/com.spencerboucher.zellij-appearance.plist.tmpl" | sha256sum }} {{ include "dot_local/bin/executable_zellij-appearance" | sha256sum }}
 {{ $body }}
 {{ template "converge/tail.sh" . }}
 {{- end -}}

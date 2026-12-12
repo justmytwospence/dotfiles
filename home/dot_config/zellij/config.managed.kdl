@@ -13,8 +13,9 @@
 keybinds preset="tmux" {
 }
 
-// Ghostty's palettes (themes/custom.kdl), switched with the terminal's light/dark
-// appearance (Ghostty and the Zellij terminal both report it), like herdr's "terminal" theme.
+// Ghostty's colors, passthrough (themes/custom.kdl): light and dark follow macOS. Ghostty
+// reports its appearance; for Zellij.app, which does not, ~/.local/bin/zellij-appearance
+// (a LaunchAgent) sets each session (docs/zellij.md, "Colors").
 theme_dark "custom-dark"
 theme_light "custom-light"
 

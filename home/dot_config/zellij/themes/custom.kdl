@@ -1,149 +1,147 @@
-// Zellij themes matching Ghostty's custom-dark and custom-light (dot_config/ghostty/themes) --
-// managed in dotfiles (chezmoi source: home/dot_config/zellij/themes/custom.kdl).
-// config.kdl switches between them with the terminal's appearance (theme_dark/theme_light).
+// Zellij themes for Ghostty's custom-dark (Tomorrow Night) and custom-light (Selenized
+// light) -- managed in dotfiles (chezmoi source: home/dot_config/zellij/themes/custom.kdl).
+// config.kdl switches between them with the appearance (theme_dark/theme_light).
 //
 // Generated: after changing a Ghostty palette, run `python3 home/lib/zellij_config.py
 // themes` from the checkout root (lib/test_zellij_config.py fails until you do).
 //
-// The UI roles are Zellij's built-in `ansi` theme (bars and frames drawn from the 16 ANSI
-// colors, the roles the palettes are laid out for, as in vim's ansi.vim and ttt's
-// ansi.json), written out in RGB: plain backgrounds are the terminal background, so bars
-// and frame titles blend into it as herdr's "terminal" theme did. terminal_colors is the
-// palette itself, which only the Zellij terminal (Zellij.app) paints; inside Ghostty,
-// Ghostty's own palette is used.
+// Passthrough: every UI color is an ANSI index, so the terminal's palette decides it (in
+// Ghostty, Ghostty's; in Zellij.app, terminal_colors below). Only the default foreground and
+// background are spelled out: Zellij has no "terminal default" color, and Zellij.app paints
+// its window with them. The roles and their reasons are in home/lib/zellij_config.py.
 themes {
     custom-dark {
         text_unselected {
             base "#c5c8c6"
             background "#1d1f21"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#8abeb7"
-            emphasis_2 "#b5bd68"
-            emphasis_3 "#b294bb"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         text_selected {
-            base "#ffffff"
-            background "#4c4c4c"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#8abeb7"
-            emphasis_2 "#b5bd68"
-            emphasis_3 "#b294bb"
+            base 15
+            background 8
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         ribbon_unselected {
-            base "#282a2e"
-            background "#a7aaa7"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#ffffff"
-            emphasis_2 "#81a2be"
-            emphasis_3 "#b294bb"
+            base 15
+            background 8
+            emphasis_0 9
+            emphasis_1 15
+            emphasis_2 4
+            emphasis_3 5
         }
         ribbon_hover {
-            base "#282a2e"
-            background "#ffffff"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#4c4c4c"
-            emphasis_2 "#81a2be"
-            emphasis_3 "#b294bb"
+            base 15
+            background 0
+            emphasis_0 9
+            emphasis_1 15
+            emphasis_2 4
+            emphasis_3 1
         }
         ribbon_selected {
-            base "#282a2e"
-            background "#b5bd68"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#cc6666"
-            emphasis_2 "#b294bb"
-            emphasis_3 "#81a2be"
+            base 0
+            background 4
+            emphasis_0 1
+            emphasis_1 0
+            emphasis_2 0
+            emphasis_3 1
         }
         table_title {
-            base "#b5bd68"
+            base 2
             background "#1d1f21"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#8abeb7"
-            emphasis_2 "#b5bd68"
-            emphasis_3 "#b294bb"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         table_cell_unselected {
             base "#c5c8c6"
             background "#1d1f21"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#8abeb7"
-            emphasis_2 "#b5bd68"
-            emphasis_3 "#b294bb"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         table_cell_selected {
-            base "#ffffff"
-            background "#4c4c4c"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#8abeb7"
-            emphasis_2 "#b5bd68"
-            emphasis_3 "#b294bb"
+            base 15
+            background 8
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         list_unselected {
             base "#c5c8c6"
             background "#1d1f21"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#8abeb7"
-            emphasis_2 "#b5bd68"
-            emphasis_3 "#b294bb"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         list_selected {
-            base "#ffffff"
-            background "#4c4c4c"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#8abeb7"
-            emphasis_2 "#b5bd68"
-            emphasis_3 "#b294bb"
+            base 15
+            background 8
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         frame_unselected {
-            base "#4c4c4c"
+            base 8
             background "#1d1f21"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#8abeb7"
-            emphasis_2 "#b294bb"
-            emphasis_3 "#282a2e"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 5
+            emphasis_3 0
         }
         frame_selected {
-            base "#b5bd68"
+            base 4
             background "#1d1f21"
-            emphasis_0 "#cc6666"
-            emphasis_1 "#8abeb7"
-            emphasis_2 "#b294bb"
-            emphasis_3 "#282a2e"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 5
+            emphasis_3 0
         }
         frame_highlight {
-            base "#cc6666"
+            base 3
             background "#1d1f21"
-            emphasis_0 "#b294bb"
-            emphasis_1 "#cc6666"
-            emphasis_2 "#cc6666"
-            emphasis_3 "#cc6666"
+            emphasis_0 5
+            emphasis_1 9
+            emphasis_2 3
+            emphasis_3 3
         }
         exit_code_success {
-            base "#b5bd68"
+            base 2
             background "#1d1f21"
-            emphasis_0 "#8abeb7"
-            emphasis_1 "#282a2e"
-            emphasis_2 "#b294bb"
-            emphasis_3 "#81a2be"
+            emphasis_0 6
+            emphasis_1 0
+            emphasis_2 5
+            emphasis_3 4
         }
         exit_code_error {
-            base "#cc6666"
+            base 1
             background "#1d1f21"
-            emphasis_0 "#f0c674"
-            emphasis_1 "#282a2e"
-            emphasis_2 "#282a2e"
-            emphasis_3 "#282a2e"
+            emphasis_0 3
+            emphasis_1 0
+            emphasis_2 0
+            emphasis_3 0
         }
         multiplayer_user_colors {
-            player_1 "#b294bb"
-            player_2 "#81a2be"
-            player_3 "#8abeb7"
-            player_4 "#f0c674"
-            player_5 "#b5bd68"
-            player_6 "#cc6666"
-            player_7 "#b294bb"
-            player_8 "#81a2be"
-            player_9 "#8abeb7"
-            player_10 "#f0c674"
+            player_1 5
+            player_2 4
+            player_3 6
+            player_4 3
+            player_5 2
+            player_6 1
+            player_7 13
+            player_8 12
+            player_9 14
+            player_10 11
         }
         terminal_colors {
             black "#282a2e"
@@ -168,134 +166,134 @@ themes {
         text_unselected {
             base "#53676d"
             background "#fbf3db"
-            emphasis_0 "#cc1729"
-            emphasis_1 "#047b71"
-            emphasis_2 "#3d7c00"
-            emphasis_3 "#bc3a8b"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         text_selected {
-            base "#3a4d53"
-            background "#d5cdb6"
-            emphasis_0 "#cc1729"
-            emphasis_1 "#047b71"
-            emphasis_2 "#3d7c00"
-            emphasis_3 "#bc3a8b"
+            base 15
+            background 8
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         ribbon_unselected {
-            base "#ece3cc"
-            background "#67706c"
-            emphasis_0 "#d2212d"
-            emphasis_1 "#3a4d53"
-            emphasis_2 "#006ecd"
-            emphasis_3 "#bc3a8b"
+            base 15
+            background 8
+            emphasis_0 9
+            emphasis_1 15
+            emphasis_2 4
+            emphasis_3 5
         }
         ribbon_hover {
-            base "#ece3cc"
-            background "#3a4d53"
-            emphasis_0 "#d2212d"
-            emphasis_1 "#d5cdb6"
-            emphasis_2 "#006ecd"
-            emphasis_3 "#bc3a8b"
+            base 15
+            background 0
+            emphasis_0 9
+            emphasis_1 15
+            emphasis_2 4
+            emphasis_3 1
         }
         ribbon_selected {
-            base "#ece3cc"
-            background "#3d7c00"
-            emphasis_0 "#d2212d"
-            emphasis_1 "#cc1729"
-            emphasis_2 "#bc3a8b"
-            emphasis_3 "#006ecd"
+            base 0
+            background 4
+            emphasis_0 1
+            emphasis_1 0
+            emphasis_2 0
+            emphasis_3 1
         }
         table_title {
-            base "#3d7c00"
+            base 2
             background "#fbf3db"
-            emphasis_0 "#cc1729"
-            emphasis_1 "#047b71"
-            emphasis_2 "#3d7c00"
-            emphasis_3 "#bc3a8b"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         table_cell_unselected {
             base "#53676d"
             background "#fbf3db"
-            emphasis_0 "#cc1729"
-            emphasis_1 "#047b71"
-            emphasis_2 "#3d7c00"
-            emphasis_3 "#bc3a8b"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         table_cell_selected {
-            base "#3a4d53"
-            background "#d5cdb6"
-            emphasis_0 "#cc1729"
-            emphasis_1 "#047b71"
-            emphasis_2 "#3d7c00"
-            emphasis_3 "#bc3a8b"
+            base 15
+            background 8
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         list_unselected {
             base "#53676d"
             background "#fbf3db"
-            emphasis_0 "#cc1729"
-            emphasis_1 "#047b71"
-            emphasis_2 "#3d7c00"
-            emphasis_3 "#bc3a8b"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         list_selected {
-            base "#3a4d53"
-            background "#d5cdb6"
-            emphasis_0 "#cc1729"
-            emphasis_1 "#047b71"
-            emphasis_2 "#3d7c00"
-            emphasis_3 "#bc3a8b"
+            base 15
+            background 8
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 2
+            emphasis_3 5
         }
         frame_unselected {
-            base "#d5cdb6"
+            base 8
             background "#fbf3db"
-            emphasis_0 "#cc1729"
-            emphasis_1 "#047b71"
-            emphasis_2 "#bc3a8b"
-            emphasis_3 "#ece3cc"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 5
+            emphasis_3 0
         }
         frame_selected {
-            base "#3d7c00"
+            base 4
             background "#fbf3db"
-            emphasis_0 "#cc1729"
-            emphasis_1 "#047b71"
-            emphasis_2 "#bc3a8b"
-            emphasis_3 "#ece3cc"
+            emphasis_0 9
+            emphasis_1 6
+            emphasis_2 5
+            emphasis_3 0
         }
         frame_highlight {
-            base "#cc1729"
+            base 3
             background "#fbf3db"
-            emphasis_0 "#bc3a8b"
-            emphasis_1 "#cc1729"
-            emphasis_2 "#cc1729"
-            emphasis_3 "#cc1729"
+            emphasis_0 5
+            emphasis_1 9
+            emphasis_2 3
+            emphasis_3 3
         }
         exit_code_success {
-            base "#3d7c00"
+            base 2
             background "#fbf3db"
-            emphasis_0 "#047b71"
-            emphasis_1 "#ece3cc"
-            emphasis_2 "#bc3a8b"
-            emphasis_3 "#006ecd"
+            emphasis_0 6
+            emphasis_1 0
+            emphasis_2 5
+            emphasis_3 4
         }
         exit_code_error {
-            base "#d2212d"
+            base 1
             background "#fbf3db"
-            emphasis_0 "#876a01"
-            emphasis_1 "#ece3cc"
-            emphasis_2 "#ece3cc"
-            emphasis_3 "#ece3cc"
+            emphasis_0 3
+            emphasis_1 0
+            emphasis_2 0
+            emphasis_3 0
         }
         multiplayer_user_colors {
-            player_1 "#bc3a8b"
-            player_2 "#006ecd"
-            player_3 "#047b71"
-            player_4 "#876a01"
-            player_5 "#3d7c00"
-            player_6 "#d2212d"
-            player_7 "#b43484"
-            player_8 "#0268c5"
-            player_9 "#01756b"
-            player_10 "#816400"
+            player_1 5
+            player_2 4
+            player_3 6
+            player_4 3
+            player_5 2
+            player_6 1
+            player_7 13
+            player_8 12
+            player_9 14
+            player_10 11
         }
         terminal_colors {
             black "#ece3cc"
