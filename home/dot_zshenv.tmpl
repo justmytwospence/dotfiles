@@ -37,6 +37,15 @@ if [[ $TERM_PROGRAM == herdr ]]; then
   export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1
   export PI_IMAGE_PROTOCOL=kitty
 fi
+# The same in the Zellij terminal (Zellij.app, TERM_PROGRAM=zellij; docs/zellij.md), which
+# answers the Kitty graphics query and opens OSC 8 links with Cmd-click: pi-tui knows
+# neither, so it would also turn off hyperlinks. Zellij inside Ghostty keeps Ghostty's
+# TERM_PROGRAM, which both harnesses recognise.
+if [[ $TERM_PROGRAM == zellij ]]; then
+  export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1
+  export PI_IMAGE_PROTOCOL=kitty
+  export PI_HYPERLINKS=1
+fi
 
 # pi-anthropic-auth bundles a current Claude Code version and adopts the floor
 # from a claude_code_version_too_old rejection on its own; a pinned override

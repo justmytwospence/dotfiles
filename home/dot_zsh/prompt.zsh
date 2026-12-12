@@ -117,3 +117,27 @@ PROMPT='%B${_prompt_gap} %n${_prompt_host}%F{blue}:${_prompt_pwd}%f${_prompt_vcs
 if [[ $TERM == "dumb" ]]; then
     export PS1="$ "
 fi
+
+## Zellij shell integration
+
+# Zellij reads OSC 133 prompt marks to tell when a command finished and whether it failed:
+# its inbox, pane frames and tab bar then report failed commands and long ones that finished
+# (docs/zellij.md). Ghostty's own shell integration sends them outside Zellij but does not
+# load in Zellij's panes. D carries the previous command's status, so this precmd hook runs
+# first, while $? is still that command's.
+if [[ -n $ZELLIJ ]]; then
+    _osc133_ran=
+    function _osc133-precmd {
+        local ret=$?
+        [[ -n $_osc133_ran ]] && print -n "\e]133;D;$ret\a"
+        _osc133_ran=
+        print -n "\e]133;A\a"
+    }
+    function _osc133-preexec {
+        _osc133_ran=1
+        print -n "\e]133;C\a"
+    }
+    precmd_functions=(_osc133-precmd ${precmd_functions:#_osc133-precmd})
+    add-zsh-hook preexec _osc133-preexec
+    PROMPT+=$'%{\e]133;B\a%}'
+fi

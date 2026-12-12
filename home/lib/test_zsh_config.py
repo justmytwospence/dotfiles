@@ -184,6 +184,47 @@ class ZshConfigTests(unittest.TestCase):
             "rename-window home",
         ])
 
+    @unittest.skipUnless(shutil.which("jq"), "jq is required")
+    def test_zellij_tab_naming_and_prompt_marks(self):
+        repo = self.base / "projects/sample-repo"
+        repo.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        bin_dir = self.base / "bin"
+        bin_dir.mkdir()
+        log = self.base / "zellij.log"
+        # Pane 4 is in tab 7, still called "Tab #3"; pane 5's tab was named by hand.
+        panes = json.dumps([
+            {"id": 4, "is_plugin": False, "tab_id": 7, "tab_name": "Tab #3"},
+            {"id": 4, "is_plugin": True, "tab_id": 0, "tab_name": "Tab #1"},
+            {"id": 5, "is_plugin": False, "tab_id": 8, "tab_name": "notes"},
+        ])
+        mock = bin_dir / "zellij"
+        mock.write_text(f"#!/bin/sh\ncase \"$*\" in *list-panes*) echo '{panes}' ;; *) echo \"$*\" >> \"$ZELLIJ_LOG\" ;; esac\n")
+        mock.chmod(0o755)
+        script = (
+            'cd "$4"; source "$1"; source "$2"\n'
+            'cd "$3"; cd "$4"; wait; print\n'
+            'print -r -- "FIRST=${precmd_functions[1]}"\n'
+            'print -r -- "PREEXEC=${preexec_functions[*]}"\n'
+            'print -r -- "MARK=${PROMPT[-10,-1]:q}"\n'
+        )
+        for pane, expected in (("4", ["action rename-tab --tab-id 7 sample-repo"]), ("5", [])):
+            log.unlink(missing_ok=True)
+            env = dict(os.environ, HOME=str(self.home), PATH=f"{bin_dir}:{os.environ['PATH']}",
+                       ZELLIJ_LOG=str(log), ZELLIJ="0", ZELLIJ_PANE_ID=pane)
+            env.pop("TMUX", None)
+            res = subprocess.run(
+                [ZSH, "-f", "-c", script, "test", str(ROOT / "dot_zsh/directory_tracking.zsh"),
+                 str(ROOT / "dot_zsh/prompt.zsh"), str(repo), str(self.home)],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            # Only the checkout names a tab, and only one Zellij still calls "Tab #N".
+            self.assertEqual(log.read_text().splitlines() if log.exists() else [], expected, pane)
+        lines = dict(l.split("=", 1) for l in res.stdout.splitlines() if "=" in l)
+        self.assertEqual(lines["FIRST"], "_osc133-precmd")
+        self.assertIn("_osc133-preexec", lines["PREEXEC"])
+        self.assertIn("133\\;B", lines["MARK"])
+
     def test_vivid_ls_colors_cached(self):
         bin_dir = self.base / "bin"
         bin_dir.mkdir()
