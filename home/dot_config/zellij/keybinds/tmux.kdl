@@ -1,0 +1,242 @@
+// Zellij keybinding preset "tmux" -- managed in dotfiles (chezmoi source:
+// home/dot_config/zellij/keybinds/tmux.kdl; chosen by `keybinds preset="tmux"` in config.kdl).
+// Guide: docs/zellij.md.
+//
+// The key map of ~/.tmux.conf as herdr carried it (dot_config/herdr/config.toml.tmpl), in
+// Zellij's own terms. Zellij starts LOCKED, so every key reaches the program in the pane
+// (pi, Claude Code, vim, zsh) exactly as in herdr. Ctrl b opens the TMUX mode for one
+// command: each binding there acts and drops back to LOCKED, as a tmux prefix does. Esc
+// or Ctrl c cancels; Ctrl b Ctrl b sends a literal Ctrl b.
+//
+// Levels: a Zellij SESSION is one project (a repo, its worktrees included); its TABS are
+// what herdr's spaces were inside it (the main checkout, each worktree, a scratch shell);
+// PANES are panes. So the tmux window family (c n p 1-9 , &) drives tabs, as in tmux, and
+// sessions get tmux's session keys (s ( ) $) plus Tab for the last session.
+//
+// Without the prefix only Alt keys are taken, the ones herdr took: Alt 1-9 (Nth tab) and
+// Alt j / Alt k (what needs you next / back). pi, Claude Code and zsh leave them unbound.
+// Mouse bindings are the default preset's (no mousebinds block here).
+//
+// Rebinding: edit this file (Zellij reloads it live). The settings screen can change keys
+// for the running session; saving them there writes config.kdl, which chezmoi reverts.
+
+preset {
+    name "tmux"
+    description "Starts locked; {unlock} then one tmux key, eg.:"
+    example "{unlock} c" "new tab"
+    example "{unlock} \"" "split left/right"
+    example "{unlock} Enter" "next pane that needs you, any session"
+    default_mode "locked"
+    defaults {
+        primary "Ctrl"
+        secondary "Alt"
+        unlock "Ctrl b"
+    }
+}
+
+keybinds {
+    locked {
+        bind "{unlock}" { SwitchToMode "Tmux"; }
+        // herdr: Alt 1-9 focused the Nth agent; here the Nth tab of this project.
+        bind "{secondary} 1" { GoToTab 1; }
+        bind "{secondary} 2" { GoToTab 2; }
+        bind "{secondary} 3" { GoToTab 3; }
+        bind "{secondary} 4" { GoToTab 4; }
+        bind "{secondary} 5" { GoToTab 5; }
+        bind "{secondary} 6" { GoToTab 6; }
+        bind "{secondary} 7" { GoToTab 7; }
+        bind "{secondary} 8" { GoToTab 8; }
+        bind "{secondary} 9" { GoToTab 9; }
+        // herdr: Alt j walked to the next agent, blocked ones first. Zellij's queue is its
+        // inbox: the next pane that needs you, in any session. Alt k goes back to the
+        // session you came from.
+        bind "{secondary} j" { GoToNextAttention; }
+        bind "{secondary} k" { GoToPreviousSession; }
+    }
+
+    tmux {
+        bind "{unlock}" { Write 2; SwitchToMode "Locked"; }    // tmux: send-prefix
+        bind "Esc" "Ctrl c" { SwitchToMode "Locked"; }
+
+        // Session and client
+        bind "d" { Detach; }                                    // tmux: detach-client
+        bind "s" "w" "f" {                                      // tmux: choose-session / choose-tree; herdr: Goto
+            LaunchOrFocusPlugin "session-manager" {
+                floating true
+                move_to_focused_tab true
+            }
+            SwitchToMode "Locked"
+        }
+        bind "i" { ToggleSessionCard; SwitchToMode "Locked"; }  // the inbox (herdr: Agents panel)
+        bind "Enter" "o" { GoToNextAttention; SwitchToMode "Locked"; }  // herdr: next agent / toast target
+        bind "Tab" { ToggleSession; SwitchToMode "Locked"; }    // tmux: switch-client -l (last session)
+        bind "(" { GoToPreviousSession; SwitchToMode "Locked"; }  // tmux: switch-client -p
+        bind ")" { GoToNextSession; SwitchToMode "Locked"; }    // tmux: switch-client -n
+        bind "$" { SwitchToMode "RenameSession"; SessionNameInput 0; }  // tmux: rename-session
+        bind "C" {                                              // herdr: new space in ~/Projects
+            Run "zj" "project" { background true; }
+            SwitchToMode "Locked"
+        }
+        bind "G" {                                              // herdr: new worktree (<repo>/.worktrees)
+            Run "zj" "worktree" { background true; }
+            SwitchToMode "Locked"
+        }
+        bind ":" {                                              // tmux: command-prompt; herdr: palette
+            Run "zj" "commands" { background true; }
+            SwitchToMode "Locked"
+        }
+        bind "u" {                                              // tmux-fzf-url
+            Run "zj" "urls" { background true; }
+            SwitchToMode "Locked"
+        }
+        bind "t" {                                              // herdr-file-viewer
+            Run "yazi" {
+                floating true
+                close_on_exit true
+                width "80%"
+                height "80%"
+                x "10%"
+                y "10%"
+            }
+            SwitchToMode "Locked"
+        }
+        bind "?" {                                              // tmux: list-keys
+            LaunchOrFocusPlugin "configuration" {
+                floating true
+                move_to_focused_tab true
+                page "key_bindings"
+            }
+            SwitchToMode "Locked"
+        }
+        bind "S" {                                              // herdr: settings
+            LaunchOrFocusPlugin "configuration" {
+                floating true
+                move_to_focused_tab true
+            }
+            SwitchToMode "Locked"
+        }
+        bind "b" { ToggleBars; SwitchToMode "Locked"; }         // herdr: toggle sidebar
+
+        // Tabs (tmux windows; herdr spaces)
+        bind "c" { NewTab; SwitchToMode "Locked"; }             // tmux: new-window
+        bind "," "T" { SwitchToMode "RenameTab"; TabNameInput 0; }  // tmux: rename-window
+        bind "&" "X" { CloseTab; SwitchToMode "Locked"; }       // tmux: kill-window (no prompt)
+        bind "n" "Ctrl n" "Ctrl j" "Alt l" "Shift Right" { GoToNextTab; SwitchToMode "Locked"; }
+        bind "p" "Ctrl p" "Ctrl k" "Alt h" "Shift Left" { GoToPreviousTab; SwitchToMode "Locked"; }
+        bind "1" { GoToTab 1; SwitchToMode "Locked"; }
+        bind "2" { GoToTab 2; SwitchToMode "Locked"; }
+        bind "3" { GoToTab 3; SwitchToMode "Locked"; }
+        bind "4" { GoToTab 4; SwitchToMode "Locked"; }
+        bind "5" { GoToTab 5; SwitchToMode "Locked"; }
+        bind "6" { GoToTab 6; SwitchToMode "Locked"; }
+        bind "7" { GoToTab 7; SwitchToMode "Locked"; }
+        bind "8" { GoToTab 8; SwitchToMode "Locked"; }
+        bind "9" { GoToTab 9; SwitchToMode "Locked"; }
+        bind "<" { MoveTab "Left"; SwitchToMode "Locked"; }     // tmux: swap-window -dt -1
+        bind ">" { MoveTab "Right"; SwitchToMode "Locked"; }    // tmux: swap-window -dt +1
+        bind "!" { BreakPane; SwitchToMode "Locked"; }          // tmux: break-pane
+
+        // Panes. .tmux.conf swaps tmux's defaults: " is left/right, % is top/bottom.
+        bind "\"" { NewPane "Right"; SwitchToMode "Locked"; }
+        bind "%" { NewPane "Down"; SwitchToMode "Locked"; }
+        bind "h" "Left" { MoveFocus "Left"; SwitchToMode "Locked"; }
+        bind "j" "Down" { MoveFocus "Down"; SwitchToMode "Locked"; }
+        bind "k" "Up" { MoveFocus "Up"; SwitchToMode "Locked"; }
+        bind "l" "Right" { MoveFocus "Right"; SwitchToMode "Locked"; }
+        bind "H" { MovePane "Left"; SwitchToMode "Locked"; }    // herdr: swap pane
+        bind "J" { MovePane "Down"; SwitchToMode "Locked"; }
+        bind "K" { MovePane "Up"; SwitchToMode "Locked"; }
+        bind "L" { MovePane "Right"; SwitchToMode "Locked"; }
+        bind "Ctrl o" "Ctrl l" { FocusNextPane; SwitchToMode "Locked"; }      // tmux: C-o
+        bind "Shift Tab" "Ctrl h" { FocusPreviousPane; SwitchToMode "Locked"; }
+        bind ";" { FocusLastPane; SwitchToMode "Locked"; }      // tmux: last-pane
+        bind "x" { CloseFocus; SwitchToMode "Locked"; }         // tmux: kill-pane (no prompt)
+        bind "z" { ToggleFocusFullscreen; SwitchToMode "Locked"; }  // tmux: resize-pane -Z
+        bind "Z" { ToggleFocusNoUiFullscreen; SwitchToMode "Locked"; }
+        bind "P" { SwitchToMode "RenamePane"; PaneNameInput 0; }  // herdr: rename pane
+        bind "F" { ToggleFloatingPanes; SwitchToMode "Locked"; }
+        bind "E" { TogglePaneEmbedOrFloating; SwitchToMode "Locked"; }
+        bind "Space" { NextSwapLayout; SwitchToMode "Locked"; } // tmux: next-layout
+        bind "r" { SwitchToMode "Resize"; }                     // herdr: resize mode
+        bind "[" { SwitchToMode "Scroll"; }                     // tmux: copy-mode
+        bind "/" { SwitchToMode "EnterSearch"; SearchInput 0; } // copy-mode straight into a search
+        bind "e" { EditScrollback; SwitchToMode "Locked"; }     // herdr: scrollback in $EDITOR
+    }
+
+    resize {
+        bind "h" "Left" { Resize "Increase Left"; }
+        bind "j" "Down" { Resize "Increase Down"; }
+        bind "k" "Up" { Resize "Increase Up"; }
+        bind "l" "Right" { Resize "Increase Right"; }
+        bind "H" { Resize "Decrease Left"; }
+        bind "J" { Resize "Decrease Down"; }
+        bind "K" { Resize "Decrease Up"; }
+        bind "L" { Resize "Decrease Right"; }
+        bind "=" "+" { Resize "Increase"; }
+        bind "-" { Resize "Decrease"; }
+        bind "Esc" "Enter" "Ctrl c" "q" "r" { SwitchToMode "Locked"; }
+    }
+
+    // tmux copy-mode-vi. Zellij has no keyboard selection: select with the mouse (copied on
+    // release), m selects the command under the view, c copies the last command's output.
+    scroll {
+        bind "j" "Down" "Ctrl e" { ScrollDown; }
+        bind "k" "Up" "Ctrl y" { ScrollUp; }
+        bind "Ctrl f" "PageDown" "Space" { PageScrollDown; }
+        bind "Ctrl b" "PageUp" { PageScrollUp; }
+        bind "d" "Ctrl d" { HalfPageScrollDown; }
+        bind "u" "Ctrl u" { HalfPageScrollUp; }
+        bind "g" "Home" { ScrollToTop; }
+        bind "G" "End" { ScrollToBottom; }
+        bind "[" { ScrollToPreviousPrompt; }
+        bind "]" { ScrollToNextPrompt; }
+        bind "/" "?" { SwitchToMode "EnterSearch"; SearchInput 0; }
+        bind "m" { SelectCommandAtScrollPosition; }
+        bind "y" { Copy; }
+        bind "c" { CopyLastCommandOutput; ScrollToBottom; SwitchToMode "Locked"; }
+        bind "e" { EditScrollback; ScrollToBottom; SwitchToMode "Locked"; }
+        bind "q" "Esc" "Ctrl c" "Enter" { ScrollToBottom; SwitchToMode "Locked"; }
+    }
+
+    entersearch {
+        bind "Enter" { SwitchToMode "Search"; }
+        bind "Esc" "Ctrl c" { SwitchToMode "Scroll"; }
+    }
+
+    // From the bottom of the scrollback the matches you want are older ones, so n goes
+    // up (as after tmux's `?`) and N comes back down.
+    search {
+        bind "n" { Search "up"; }
+        bind "N" { Search "down"; }
+        bind "j" "Down" "Ctrl e" { ScrollDown; }
+        bind "k" "Up" "Ctrl y" { ScrollUp; }
+        bind "Ctrl f" "PageDown" { PageScrollDown; }
+        bind "Ctrl b" "PageUp" { PageScrollUp; }
+        bind "d" "Ctrl d" { HalfPageScrollDown; }
+        bind "u" "Ctrl u" { HalfPageScrollUp; }
+        bind "g" "Home" { ScrollToTop; }
+        bind "G" "End" { ScrollToBottom; }
+        bind "[" { ScrollToPreviousPrompt; }
+        bind "]" { ScrollToNextPrompt; }
+        bind "/" "?" { SwitchToMode "EnterSearch"; SearchInput 0; }
+        bind "m" { SelectCommandAtScrollPosition; }
+        bind "y" { Copy; }
+        bind "c" { SearchToggleOption "CaseSensitivity"; }
+        bind "w" { SearchToggleOption "Wrap"; }
+        bind "o" { SearchToggleOption "WholeWord"; }
+        bind "q" "Esc" "Ctrl c" "Enter" { ScrollToBottom; SwitchToMode "Locked"; }
+    }
+
+    renametab {
+        bind "Enter" "Ctrl c" { SwitchToMode "Locked"; }
+        bind "Esc" { UndoRenameTab; SwitchToMode "Locked"; }
+    }
+    renamepane {
+        bind "Enter" "Ctrl c" { SwitchToMode "Locked"; }
+        bind "Esc" { UndoRenamePane; SwitchToMode "Locked"; }
+    }
+    renamesession {
+        bind "Enter" "Ctrl c" { SwitchToMode "Locked"; }
+        bind "Esc" { UndoRenameSession; SwitchToMode "Locked"; }
+    }
+}

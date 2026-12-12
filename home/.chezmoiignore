@@ -9,6 +9,7 @@ lib
 **/__pycache__/**
 # The managed halves of the modify_ targets: read by the modify_ scripts, never written to $HOME
 **/*.managed.json
+**/*.managed.kdl
 # Docker Desktop owns ~/.docker/config.json (credsStore, contexts); kept for reference only
 .docker
 # Claude Code generates these runtime type links/configs inside mod archives.
@@ -28,6 +29,11 @@ lib
 .config/tor
 .gvimrc
 .config/ghostty
+# Zellij is installed on the Macs only (Brewfile; docs/zellij.md)
+.config/zellij
+.local/bin/zj
+.local/bin/zellij-resurrect
+.agents/skills/zellij
 .config/karabiner
 # pip.conf's uploaded-prior-to needs pip 26; Linux hosts have the distro's pip 20
 .config/pip

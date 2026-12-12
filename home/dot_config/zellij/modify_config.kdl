@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+# ~/.config/zellij/config.kdl: the top-level settings in config.managed.kdl are the repo's and
+# always win, blocks as a whole; settings Zellij's settings screen saves that are not managed
+# are kept after them (home/lib/zellij_config.py, docs/zellij.md).
+import os, sys
+sys.dont_write_bytecode = True  # no __pycache__ in the source tree
+os.environ["CHEZMOI_SOURCE_DIR"] = os.environ.get("CHEZMOI_SOURCE_DIR") or os.popen("chezmoi source-path").read().strip()
+sys.path.insert(0, os.path.join(os.environ["CHEZMOI_SOURCE_DIR"], "lib"))
+from pathlib import Path  # noqa: E402
+import zellij_config  # noqa: E402
+
+zellij_config.run_modify(Path(os.environ["CHEZMOI_SOURCE_DIR"]))

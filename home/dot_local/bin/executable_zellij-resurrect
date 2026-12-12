@@ -1,0 +1,32 @@
+#!/bin/sh
+# Zellij's post_command_discovery_hook (dot_config/zellij/config.managed.kdl): the command a
+# resurrected pane runs, from the one Zellij found in it ($RESURRECT_COMMAND), printed on
+# stdout. Agents come back as their own "continue the latest session here", the way herdr's
+# resume_agents_on_restore brought them back; anything else is left as found.
+#
+# pi needs this most: it sets its process title, which overwrites its argv, so Zellij reads
+# "pi" followed by environment strings ("pi AI_AGENT=pi ALTERNATE_EDITOR=") and would start
+# a new pi with those as its prompt. The others only when they ran as the interactive agent
+# (no subcommand: `opencode serve` or `codex exec ...` come back as they were).
+cmd=${RESURRECT_COMMAND-}
+set -f
+# shellcheck disable=SC2086
+set -- $cmd
+interactive=yes
+case ${2-} in ''|-*) ;; *) interactive=no ;; esac
+case ${1##*/}:$interactive in
+pi:*)
+    # With the heap ceiling the zsh pi() wrapper gives it (dot_zsh/functions.zsh).
+    echo "env NODE_OPTIONS=--max-old-space-size=16384 pi --continue" ;;
+claude:yes)
+    case " $cmd " in
+    *" --enable-auto-mode "*) echo "claude --continue --enable-auto-mode" ;;
+    *) echo "claude --continue" ;;
+    esac ;;
+codex:yes)
+    echo "codex resume --last" ;;
+opencode:yes)
+    echo "opencode --continue" ;;
+*)
+    printf '%s\n' "$cmd" ;;
+esac

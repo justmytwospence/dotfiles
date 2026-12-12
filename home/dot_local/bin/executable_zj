@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""zj: Zellij the way docs/zellij.md describes it -- one session per project (a repo, its
+worktrees as tabs), driven from the keyboard.
+
+  zj [DIR|NAME]   open the project's session: attach to it outside Zellij, switch to it
+                  inside. DIR defaults to here; NAME is a directory in ~/Projects. From a
+                  worktree, the session is its repo's and the worktree gets its own tab.
+  zj project      pick a project or session (prefix C)
+  zj worktree     ask for a branch and open <repo>/.worktrees/<branch> as a tab (prefix G)
+  zj commands     command palette over `zellij action` (prefix :)
+  zj urls         open URLs from the focused pane's scrollback (prefix u)
+
+The keyed subcommands run as Zellij background commands (`Run ... { background true }`):
+no pane opens, the focused pane stays focused and its id is ZELLIJ_ORIGIN_PANE_ID, the
+working directory is that pane's, and `zellij prompt` draws the questions over it.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+PROJECTS = Path.home() / "Projects"
+INSIDE = bool(os.environ.get("ZELLIJ_SESSION_ID") or os.environ.get("ZELLIJ"))
+ORIGIN = os.environ.get("ZELLIJ_ORIGIN_PANE_ID") or (
+    f"terminal_{os.environ['ZELLIJ_PANE_ID']}" if os.environ.get("ZELLIJ_PANE_ID") else "")
+
+
+class Cancelled(Exception):
+    pass
+
+
+def zellij(*args: str, session: str | None = None, check: bool = True, input: str | None = None) -> str:
+    cmd = ["zellij", *(["--session", session] if session else []), *args]
+    out = subprocess.run(cmd, capture_output=True, text=True, input=input)
+    if check and out.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd[1:4])}: {(out.stderr or out.stdout).strip() or out.returncode}")
+    return out.stdout.strip()
+
+
+def action(*args: str, session: str | None = None) -> str:
+    return zellij("action", *args, session=session)
+
+
+def prompt(element: str, *args: str, input: str | None = None) -> str:
+    """zellij prompt; Cancelled when the user closes it."""
+    out = subprocess.run(["zellij", "prompt", element, *args], capture_output=True, text=True, input=input)
+    if out.returncode == 1 or out.returncode == 124:
+        raise Cancelled
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or f"zellij prompt {element} failed")
+    return out.stdout.rstrip("\n")
+
+
+def notify(message: str) -> None:
+    if INSIDE:
+        subprocess.run(["zellij", "prompt", "notify", message, "--title", "zj", "--timeout", "8s"],
+                       capture_output=True)
+    else:
+        print(f"zj: {message}", file=sys.stderr)
+
+
+def git(*args: str, cwd: Path | str) -> str:
+    out = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError((out.stderr or out.stdout).strip() or f"git {args[0]} failed")
+    return out.stdout.strip()
+
+
+# Projects and sessions ------------------------------------------------------------------
+
+def project_of(path: Path) -> tuple[str, Path, Path | None]:
+    """(session name, main checkout or the directory itself, worktree or None)."""
+    path = path.resolve()
+    try:
+        common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=path))
+        top = Path(git("rev-parse", "--show-toplevel", cwd=path))
+    except RuntimeError:
+        return path.name, path, None
+    root = common.parent if common.name == ".git" else top
+    return root.name, root, (top if top != root else None)
+
+
+def sessions() -> dict[str, bool]:
+    """Session name -> running (False: exited, resurrectable)."""
+    out = subprocess.run(["zellij", "list-sessions", "--no-formatting"], capture_output=True, text=True).stdout
+    found = {}
+    for line in out.splitlines():
+        if m := re.match(r"(\S+)\s+\[", line):
+            found[m.group(1)] = "EXITED" not in line
+    return found
+
+
+def tab_position(name: str, session: str | None = None) -> int | None:
+    for tab in json.loads(action("list-tabs", "--json", session=session) or "[]"):
+        if tab.get("name") == name:
+            return tab["position"]
+    return None
+
+
+def focus_tab(session: str | None, worktree: Path) -> None:
+    """Focus the worktree's tab (named after its directory), opening it first. Zellij keeps
+    a tab opened from the CLI only while a client is attached to the session."""
+    name = worktree.name
+    position = tab_position(name, session)
+    if position is None:
+        action("new-tab", "--name", name, "--cwd", str(worktree), "--no-focus", session=session)
+        position = tab_position(name, session)
+    if position is None:
+        raise RuntimeError(f"no tab {name} after opening it")
+    action("go-to-tab", str(position + 1), session=session)
+
+
+def wait_for_client(session: str, timeout: float = 10) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        clients = zellij("action", "list-clients", session=session, check=False).splitlines()[1:]
+        if clients and zellij("action", "query-tab-names", session=session, check=False):
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"no client in session {session} after {timeout:.0f}s")
+
+
+def switch_to(name: str, root: Path, running: bool | None) -> None:
+    """Move this client to the session, starting it in root, or resurrecting it, first:
+    switch-session neither resurrects an exited session nor waits for a new one."""
+    if not running:
+        subprocess.run(["zellij", "attach", "--create-background", name], cwd=root,
+                       capture_output=True, text=True, check=True)
+    action("switch-session", name)
+    wait_for_client(name)
+
+
+def open_project(path: Path) -> None:
+    """The project's session, its worktree's tab focused. Outside Zellij this attaches and
+    returns when the client detaches."""
+    name, root, worktree = project_of(path)
+    if INSIDE:
+        if name != current_session():
+            switch_to(name, root, sessions().get(name))
+        if worktree:
+            focus_tab(name, worktree)
+        return
+    if worktree:
+        def later():
+            try:
+                wait_for_client(name)
+                focus_tab(name, worktree)
+            except (RuntimeError, OSError) as err:
+                print(f"zj: {err}", file=sys.stderr)
+        threading.Thread(target=later, daemon=True).start()
+    os.chdir(root)
+    sys.exit(subprocess.call(["zellij", "attach", "--create", name]))
+
+
+def current_session() -> str | None:
+    # ZELLIJ_SESSION_NAME is stale after a rename; the session itself knows its name.
+    try:
+        proc = subprocess.Popen(["zellij", "events"], stdout=subprocess.PIPE, text=True)
+        line = proc.stdout.readline()
+        proc.kill()
+        return json.loads(line).get("session_name")
+    except Exception:
+        return os.environ.get("ZELLIJ_SESSION_NAME")
+
+
+def cmd_project() -> None:
+    known = sessions()
+    here = current_session()
+    lines, seen = [], set()
+    for name, running in sorted(known.items(), key=lambda kv: (not kv[1], kv[0])):
+        if name == here:
+            continue
+        seen.add(name)
+        lines.append(f"session:{name}\t{name}  ({'running' if running else 'exited, resurrect'})")
+    for repo in sorted(PROJECTS.iterdir(), key=lambda p: p.name.lower()):
+        if repo.is_dir() and (repo / ".git").exists() and repo.name not in seen and repo.name != here:
+            lines.append(f"dir:{repo}\t{repo.name}  (~/Projects/{repo.name})")
+    lines.append(f"dir:{PROJECTS}\tProjects  (~/Projects, no repo)")
+    choice = prompt("choose", "--labels", "--title", "Open project", input="\n".join(lines) + "\n")
+    kind, _, value = choice.partition(":")
+    if kind == "session":
+        switch_to(value, Path.home(), known[value])
+    else:
+        open_project(Path(value))
+
+
+# Worktrees --------------------------------------------------------------------------------
+
+def cmd_worktree() -> None:
+    cwd = Path.cwd()
+    try:
+        common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=cwd))
+    except RuntimeError:
+        raise RuntimeError(f"not in a git repository ({cwd})")
+    root = common.parent if common.name == ".git" else Path(git("rev-parse", "--show-toplevel", cwd=cwd))
+    branch = prompt("input", "Branch", "--title", f"Worktree in {root.name}/.worktrees", "--required",
+                    "--validate", r"^[A-Za-z0-9._/-]+$").strip()
+    path = root / ".worktrees" / branch.replace("/", "-")
+    existing = None  # a checkout of that path or that branch
+    for block in git("worktree", "list", "--porcelain", cwd=root).split("\n\n"):
+        fields = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
+        if Path(fields.get("worktree", "/nonexistent")) == path or fields.get("branch") == f"refs/heads/{branch}":
+            existing = Path(fields["worktree"])
+            break
+    if existing is None:
+        has_branch = subprocess.run(["git", "-C", str(root), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"]).returncode == 0
+        remote = git("for-each-ref", "--format=%(refname)", f"refs/remotes/*/{branch}", cwd=root)
+        if has_branch or remote:
+            git("worktree", "add", "--quiet", str(path), branch, cwd=root)
+        else:
+            git("worktree", "add", "--quiet", "-b", branch, str(path), cwd=root)
+        existing = path
+    if existing == root:
+        raise RuntimeError(f"{branch} is checked out in the main checkout")
+    focus_tab(None, existing)
+
+
+# Command palette ---------------------------------------------------------------------------
+
+def rename(kind: str) -> None:
+    if kind == "tab":
+        current = json.loads(action("current-tab-info", "--json")).get("name", "")
+        action("rename-tab", prompt("input", "Tab name", "--default", current, "--required"))
+    elif kind == "pane":
+        action("rename-pane", "--pane-id", ORIGIN, prompt("input", "Pane name", "--required"))
+    else:
+        action("rename-session", prompt("input", "Session name", "--default", current_session() or "", "--required"))
+
+
+def kill_session() -> None:
+    name = current_session()
+    prompt("confirm", f"Kill session {name}? Its panes end; it stays resurrectable.", "--yes", "Kill", "--no", "Cancel")
+    zellij("kill-session", name)
+
+
+def plugin(url: str, *config: str) -> None:
+    action("launch-or-focus-plugin", url, "--floating", "--move-to-focused-tab",
+           *[arg for c in config for arg in ("--configuration", c)])
+
+
+def save_scrollback() -> None:
+    path = Path.home() / "Downloads" / f"zellij-{ORIGIN or 'pane'}.txt"
+    action("dump-screen", "--full", "--pane-id", ORIGIN, "--path", str(path))
+    notify(f"Saved to {path}")
+
+
+P = lambda *a: lambda: action(*a)          # noqa: E731
+O = lambda *a: lambda: action(*a, "--pane-id", ORIGIN)  # noqa: E731
+
+COMMANDS: list[tuple[str, str, object]] = [
+    # (label, key in the tmux preset or "", what it does)
+    ("Next pane that needs you, any session", "C-b Enter", P("go-to-next-attention")),
+    ("Inbox", "C-b i", None),
+    ("Open project…", "C-b C", lambda: cmd_project()),
+    ("New worktree…", "C-b G", lambda: cmd_worktree()),
+    ("Session manager", "C-b s", lambda: plugin("session-manager")),
+    ("Back to the last session", "C-b Tab", P("toggle-session")),
+    ("Rename session…", "C-b $", lambda: rename("session")),
+    ("Save session now (for resurrection)", "", P("save-session")),
+    ("Detach", "C-b d", P("detach")),
+    ("Kill this session…", "", kill_session),
+    ("New tab", "C-b c", P("new-tab")),
+    ("Rename tab…", "C-b ,", lambda: rename("tab")),
+    ("Close tab", "C-b &", P("close-tab")),
+    ("Move tab left", "C-b <", P("move-tab", "left")),
+    ("Move tab right", "C-b >", P("move-tab", "right")),
+    ("Type into every pane of this tab (sync, toggle)", "", P("toggle-active-sync-tab")),
+    ("Split left/right", 'C-b "', P("new-pane", "--direction", "right")),
+    ("Split top/bottom", "C-b %", P("new-pane", "--direction", "down")),
+    ("New stacked pane", "", P("new-pane", "--stacked")),
+    ("New floating pane", "", P("new-pane", "--floating")),
+    ("Show/hide floating panes", "C-b F", P("toggle-floating-panes")),
+    ("Float or embed this pane", "C-b E", O("toggle-pane-embed-or-floating")),
+    ("Pin this floating pane on top", "", O("toggle-pane-pinned")),
+    ("Fullscreen this pane", "C-b z", O("toggle-fullscreen")),
+    ("Fullscreen this pane, bars hidden too", "C-b Z", O("toggle-no-ui-fullscreen")),
+    ("Rename pane…", "C-b P", lambda: rename("pane")),
+    ("Close pane", "C-b x", O("close-pane")),
+    ("Next swap layout", "C-b Space", P("next-swap-layout")),
+    ("Previous swap layout", "", P("previous-swap-layout")),
+    ("Layout: vertical", "", P("apply-tiled-swap-layout", "vertical")),
+    ("Layout: horizontal", "", P("apply-tiled-swap-layout", "horizontal")),
+    ("Layout: stacked", "", P("apply-tiled-swap-layout", "stacked")),
+    ("Layout: half stacked", "", P("apply-tiled-swap-layout", "half-stacked")),
+    ("Edit scrollback in $EDITOR", "C-b e", O("edit-scrollback")),
+    ("Save scrollback to ~/Downloads", "", save_scrollback),
+    ("Clear scrollback", "", O("clear")),
+    ("Open a URL from this pane", "C-b u", lambda: cmd_urls()),
+    ("Watch this pane (every finished command needs you)", "", O("watch-pane")),
+    ("Ignore this pane's new output", "", O("ignore-pane-output")),
+    ("Mute this pane (toggle)", "", O("mute-pane")),
+    ("Mute this tab (toggle)", "", P("mute-tab")),
+    ("Mute this session (toggle)", "", P("mute-session")),
+    ("Mark this pane seen", "", O("mark-pane-seen")),
+    ("Mark everything seen, every session", "", P("mark-all-seen")),
+    ("Show/hide bars", "C-b b", P("toggle-bars")),
+    ("Pane frames: titles", "", P("set-pane-frame-style", "titles")),
+    ("Pane frames: full borders", "", P("set-pane-frame-style", "full")),
+    ("Pane frames: none", "", P("set-pane-frame-style", "none")),
+    ("Dark/light theme (toggle)", "", P("toggle-theme")),
+    ("Settings", "C-b S", lambda: plugin("configuration")),
+    ("Key bindings", "C-b ?", lambda: plugin("configuration", "page=key_bindings")),
+    ("Share in the browser (web client)", "", lambda: plugin("zellij:share")),
+    ("Plugin manager", "", lambda: plugin("plugin-manager")),
+    ("Layout manager", "", lambda: plugin("zellij:layout-manager")),
+    ("About Zellij", "", lambda: plugin("zellij:about")),
+]
+
+
+def cmd_commands() -> None:
+    lines = [f"{i}\t{label}" + (f"   [{key}]" if key else "") for i, (label, key, _) in enumerate(COMMANDS)]
+    choice = prompt("choose", "--labels", "--title", "Zellij", input="\n".join(lines) + "\n")
+    label, key, run = COMMANDS[int(choice)]
+    if run is None:
+        notify(f"{label}: {key} (keybinding only)")
+    else:
+        run()
+
+
+# URLs ---------------------------------------------------------------------------------------
+
+URL = re.compile(r"""https?://[^\s<>"'`|\\^{}]+""")
+
+
+def cmd_urls() -> None:
+    text = action("dump-screen", "--full", *(["--pane-id", ORIGIN] if ORIGIN else []))
+    urls = []
+    for url in reversed(URL.findall(text)):  # newest first
+        url = url.rstrip(".,;:!?)]")
+        if url not in urls:
+            urls.append(url)
+    if not urls:
+        notify("No URLs in this pane")
+        return
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    for url in prompt("choose", "--multi", "--title", "Open URLs", input="\n".join(urls[:500]) + "\n").splitlines():
+        subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def main(argv: list[str]) -> int:
+    if not shutil.which("zellij"):
+        print("zj: zellij is not installed", file=sys.stderr)
+        return 1
+    sub = argv[0] if argv else ""
+    keyed = {"project": cmd_project, "worktree": cmd_worktree, "commands": cmd_commands, "urls": cmd_urls}
+    try:
+        if sub in keyed:
+            if not INSIDE:
+                print(f"zj {sub}: runs inside Zellij (its prefix key)", file=sys.stderr)
+                return 2
+            keyed[sub]()
+        elif sub in ("-h", "--help", "help"):
+            print(__doc__.strip())
+        else:
+            target = Path(sub).expanduser() if sub else Path.cwd()
+            if sub and not target.is_dir():
+                target = PROJECTS / sub
+            if not target.is_dir():
+                print(f"zj: no directory {sub} (nor ~/Projects/{sub})", file=sys.stderr)
+                return 2
+            open_project(target)
+    except Cancelled:
+        return 1
+    except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError) as err:
+        notify(str(err))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

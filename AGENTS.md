@@ -48,6 +48,7 @@ Before changing this repo or applying its configuration, read `.agents/skills/ch
 | `~/.pi/agent/settings.json` | `private_dot_pi/private_agent/settings.managed.json`: managed keys win; additional local-path packages survive |
 | `~/.pi/agent/pi-plan-mode.json` | Neighboring `pi-plan-mode.managed.json`: **live settings win**; defaults fill missing keys |
 | `~/.config/ttt/settings.json` | `dot_config/ttt/settings.managed.json`: recursive managed-wins merge |
+| `~/.config/zellij/config.kdl` (Macs) | `dot_config/zellij/config.managed.kdl` through `lib/zellij_config.py`: managed top-level settings win, blocks whole; what Zellij's settings screen saves otherwise stays |
 | `~/.claude.json`, `~/.codex/config.toml`, `~/.gemini/config/mcp_config.json`, `~/.config/mcp/mcp.json` | `dot_config/mcp/mcp.managed.json` (`hosts` gates a server per machine), plus explicit pins in the merge library; unrelated application state survives |
 | CodexBar config and `com.steipete.codexbar` preferences (Macs) | `.chezmoidata/codexbar.json`: explicit non-secret preferences, five provider entries and layout rules win; credentials and unrelated state survive through `lib/codexbar_settings.py`, not a `modify_*` target |
 | `com.superlogical.rex` preferences (Macs) | `.chezmoidata/rex.json`: allowlisted typed keys only, through `lib/rex_settings.py`; identities, host records, sessions, credentials and other runtime state remain local |
@@ -83,6 +84,7 @@ Provisioning is one chezmoi `run_onchange_` script per concern in `.chezmoiscrip
 | `25-herdr-plugins` | herdr plugins at their refs; unpinned GitHub plugins removed | `herdr_plugins.json` changes |
 | `30-herdr` | herdr agent hooks, stale-server hint, NUC unit reload | the herdr version changes |
 | `35-aac-touchid`, `40-herdr-menu`, `45-paseo`, `50-omnigent-host` (Macs) | LaunchAgent and app (re)loads | their plist, pin or the tool's version changes |
+| `47-zellij-app` (Macs) | `~/Applications/Zellij.app` at Homebrew's zellij release | zellij's version changes |
 | `55-macos-defaults`, `60-codexbar` (Macs) | defaults and CodexBar settings | their data changes |
 | `65-rex-server` (NUC), `66-rex-tunnel` (Macs), `67-rex-config`, `68-rex-preferences` (Macs) | Rex systemd unit and server, the NUC tunnel, Lua config, preferences | their own source files change |
 | `69-raycast-extensions` (Macs) | custom Raycast extensions built from their pinned revision (Shipshape's and PiFi's repos, `raycast/chezmoi` here) and imported with `ray develop` | `.chezmoidata/raycast.json`'s `customExtensions` or the committed `raycast/chezmoi` tree changes |
@@ -162,6 +164,7 @@ After sync, verify archives with scoped `chezmoi verify --exclude scripts`, Pi G
 - `docs/agents.md`: harness ownership
 - `docs/plugins.md`: plugin lifecycle
 - `docs/herdr.md`: herdr config, hooks and key map
+- `docs/zellij.md`: Zellij on trial against herdr: config, keys, inbox, Zellij.app
 - `docs/rex.md`: Rex topology, ownership and safe upgrades
 - `docs/raycast.md`: Raycast ownership, custom extensions, script commands, quicklinks
 - `docs/tor.md`: Mac Tor client, homelab node onions, wallet app settings

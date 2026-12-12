@@ -96,6 +96,7 @@ class Deployment(unittest.TestCase):
             "aac_touchid": {"mac-pro", "mac-air"},
             "herdr_menu": {"mac-pro", "mac-air"},
             "paseo": {"mac-pro", "mac-air"},
+            "zellij_app": {"mac-pro", "mac-air"},
             "omnigent_host": {"mac-pro", "mac-air"},
             "macos_defaults": {"mac-pro", "mac-air"},
             "codexbar": {"mac-pro", "mac-air"},
@@ -1718,6 +1719,40 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
         result = run("/gone/python", enable_fixes=False)
         self.assertIn("failed=omnigent_host", result.stdout)
 
+    def test_zellij_app_follows_the_homebrew_release(self):
+        script = self.converge()
+        bindir = self.base / "bin"
+        bindir.mkdir()
+        app = self.base / "app-version"
+        zellij = bindir / "zellij"
+        # `setup --install-desktop-entry` writes Zellij.app at zellij's own release.
+        zellij.write_text('#!/bin/sh\ncase "$1" in --version) echo "zellij $VERSION" ;;'
+                          ' setup) echo "setup $*" >>"$LOG"; [ -n "$BROKEN" ] || echo "$VERSION" >"$APP" ;; esac\n')
+        zellij.chmod(0o755)
+        log = self.base / "zellij.log"
+
+        def run(version, have, broken=""):
+            app.write_text(have) if have else app.unlink(missing_ok=True)
+            log.unlink(missing_ok=True)
+            mock = "\n".join([
+                "PATH=%s:$PATH" % bindir,
+                "export VERSION=%s APP=%s LOG=%s BROKEN=%s" % (version, app, log, broken),
+                'plutil() { cat "$APP" 2>/dev/null; }',
+                "pgrep() { return 1; }",
+            ])
+            return self.section(script, "zellij_app", mock)
+
+        result = run("0.46.1", "0.46.1")
+        self.assertEqual(result.stdout, "failed=\n", result.stderr)
+        self.assertFalse(log.exists(), "current: nothing runs")
+        for have in ("0.46.0", ""):  # stale, or never installed
+            result = run("0.46.1", have)
+            self.assertIn("zellij-app: install Zellij.app 0.46.1", result.stdout)
+            self.assertTrue(result.stdout.endswith("failed=\n"), result.stdout + result.stderr)
+            self.assertEqual(log.read_text(), "setup setup --install-desktop-entry\n")
+        result = run("0.46.1", "0.46.0", broken="1")
+        self.assertIn("failed=zellij_app", result.stdout)
+
     def test_macos_defaults_write_only_differences(self):
         script = self.converge()
         helper = script[script.index("defaults_changed=()"):script.index("converge_macos_defaults() {")]
@@ -1852,6 +1887,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
         "retired": set(HOSTS), "uv-tools": set(HOSTS), "pi-packages": set(HOSTS), "pi-models": set(HOSTS), "project-mcp": set(HOSTS),
         "brew-bundle": {"mac-pro", "mac-air"}, "node": {"mac-pro", "mac-air"}, "aac-touchid": {"mac-pro", "mac-air"},
         "herdr-menu": {"mac-pro", "mac-air"}, "paseo": {"mac-pro", "mac-air"},
+        "zellij-app": {"mac-pro", "mac-air"},
         "omnigent-host": {"mac-pro", "mac-air"}, "macos-defaults": {"mac-pro", "mac-air"},
         "codexbar": {"mac-pro", "mac-air"}, "rex-tunnel": {"mac-pro", "mac-air"},
         "raycast-extensions": {"mac-pro", "mac-air"},
@@ -1910,7 +1946,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
 
     def test_all_host_script_and_config_syntax(self):
         names = sorted(p.name for p in (ROOT / ".chezmoiscripts").iterdir())
-        self.assertEqual(len(names), 27)
+        self.assertEqual(len(names), 28)
         self.assertTrue(all(n.startswith("run_onchange_") and n.endswith(".sh.tmpl") for n in names), names)
         for host in self.HOSTS:
             self.configure(host)

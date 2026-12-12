@@ -1,0 +1,92 @@
+// Zellij configuration -- managed in dotfiles (chezmoi source:
+// home/dot_config/zellij/config.managed.kdl, merged into ~/.config/zellij/config.kdl by
+// modify_config.kdl and home/lib/zellij_config.py). Guide: docs/zellij.md.
+//
+// Every top-level setting below is the repo's and wins on apply, a block as a whole (keybinds,
+// terminal, env, ...). Zellij's settings screen can still save anything else (attention,
+// context_menu, ui, other options): those settings are kept, after this part of the file.
+// To change a setting that is here, edit the source; a save from the settings screen would
+// be reverted at the next apply. Zellij reloads this file, keybinds/ and themes/ live.
+
+// Keys: tmux's prefix map as herdr had it (keybinds/tmux.kdl). Zellij starts locked, so
+// every key reaches the program in the pane; Ctrl b opens the tmux mode for one command.
+keybinds preset="tmux" {
+}
+
+// Ghostty's palettes (themes/custom.kdl), switched with the terminal's light/dark
+// appearance (Ghostty and the Zellij terminal both report it), like herdr's "terminal" theme.
+theme_dark "custom-dark"
+theme_light "custom-light"
+
+// One status line at the bottom, as tmux has: mode, tabs, session, and the attention
+// indicator counting what needs you in every session. Pane frames stay titles: each pane's
+// title line carries its attention marker (the per-agent state herdr's sidebar showed).
+default_layout "compact"
+
+// tmux's history-limit.
+scroll_buffer_size 100000
+
+// Sessions come back after a reboot or a crash with their tabs, panes and recent screen
+// (herdr's pane_history). Commands come back behind "Press ENTER to run".
+serialize_pane_viewport true
+scrollback_lines_to_serialize 1000
+
+// Resume agents instead of starting them fresh (herdr's resume_agents_on_restore): pi,
+// Claude Code, Codex and OpenCode panes are resurrected as their own --continue. See
+// ~/.local/bin/zellij-resurrect for why pi needs this at all.
+post_command_discovery_hook "\"$HOME/.local/bin/zellij-resurrect\""
+
+// The prefix map has no Quit; if one is ever invoked, offer detaching first.
+on_quit "ask_detach"
+
+// The desktop entry (Zellij.app) is installed by provisioning (converge/zellij-app.sh) and
+// the keys are chosen here, so neither the setup screen nor the tips need to show.
+show_setup_screen false
+show_startup_tips false
+
+// A Zellij server started from a herdr pane would hand that pane's HERDR_* to every pane,
+// and pi and the agent hooks would report their state to that herdr pane instead (the same
+// reason ~/.tmux.conf unsets them). Zellij can only set variables, so it blanks them.
+env {
+    HERDR_ENV ""
+    HERDR_SOCKET_PATH ""
+    HERDR_PANE_ID ""
+    HERDR_TAB_ID ""
+    HERDR_WORKSPACE_ID ""
+}
+
+// The Zellij terminal (Zellij.app, `zellij terminal`): the window Ghostty's config gives
+// (dot_config/ghostty/config). Colors come from the themes above.
+terminal {
+    font "JetBrains Mono"
+    font_size 14
+    padding 8
+    padding_top 4
+    padding_bottom 4
+    padding_balance true
+    opacity 0.88
+    blur true
+    minimum_contrast 1.1
+    cursor_style "block"
+    cursor_blink false
+    hide_pointer_while_typing true
+    macos_option_as_alt "both"
+    fullscreen_keys "F11" "Super Enter"
+}
+
+// Built-in plugin aliases as Zellij ships them (Zellij's first run writes them all into
+// this file, which would pin today's built-ins against later releases).
+plugins {
+}
+
+// Zellij's default: the bars plugin's link role opens file paths clicked in panes.
+load_plugins {
+    zellij:bars {
+        role "link"
+    }
+}
+
+// The browser client (`zellij web`), unused until a web server is set up.
+web_client {
+    font "monospace"
+}
