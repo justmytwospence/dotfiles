@@ -13,9 +13,9 @@
 keybinds preset="tmux" {
 }
 
-// Ghostty's colors, passthrough (themes/custom.kdl): light and dark follow macOS. Ghostty
-// reports its appearance; for Zellij.app, which does not, ~/.local/bin/zellij-appearance
-// (a LaunchAgent) sets each session (docs/zellij.md, "Colors").
+// Ghostty's colors, passthrough (themes/custom.kdl), light or dark as the terminal reports.
+// Ghostty does; Zellij.app does not yet, so its sessions stay dark (zellij#5911, #5921;
+// docs/zellij.md, "Colors").
 theme_dark "custom-dark"
 theme_light "custom-light"
 

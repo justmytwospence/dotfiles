@@ -35,3 +35,5 @@
 .config/agents/tool-gate.json
 .config/agents/tool-gate-rules.md
 .config/agents/prose-width.json
+# 2026-12-12: zellij-appearance retired (its LaunchAgent goes in converge/retired.sh).
+.local/bin/zellij-appearance

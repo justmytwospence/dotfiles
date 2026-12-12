@@ -33,7 +33,6 @@ lib
 .config/zellij
 .local/bin/zj
 .local/bin/zellij-resurrect
-.local/bin/zellij-appearance
 .agents/skills/zellij
 .config/karabiner
 # pip.conf's uploaded-prior-to needs pip 26; Linux hosts have the distro's pip 20

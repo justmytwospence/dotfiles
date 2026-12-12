@@ -97,7 +97,6 @@ class Deployment(unittest.TestCase):
             "herdr_menu": {"mac-pro", "mac-air"},
             "paseo": {"mac-pro", "mac-air"},
             "zellij_app": {"mac-pro", "mac-air"},
-            "zellij_appearance": {"mac-pro", "mac-air"},
             "omnigent_host": {"mac-pro", "mac-air"},
             "macos_defaults": {"mac-pro", "mac-air"},
             "codexbar": {"mac-pro", "mac-air"},
@@ -1754,38 +1753,29 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
         result = run("0.46.1", "0.46.0", broken="1")
         self.assertIn("failed=zellij_app", result.stdout)
 
-    def test_zellij_appearance_agent_loads_and_reloads_on_change(self):
+    def test_zellij_appearance_agent_is_retired(self):
         script = self.converge()
+        start = script.index("# 2026-12-12: zellij-appearance")
+        step = script[start:script.index("\nfi\n", start) + 4]
         plist = self.home / "Library/LaunchAgents/com.spencerboucher.zellij-appearance.plist"
         plist.parent.mkdir(parents=True)
         plist.write_text("<plist/>")
-        watcher = self.home / ".local/bin/zellij-appearance"
-        watcher.parent.mkdir(parents=True)
-        watcher.write_text("#!/bin/zsh\n")
-        watcher.chmod(0o755)
-        state, log = self.base / "loaded", self.base / "launchctl.log"
+        log = self.base / "launchctl.log"
 
-        def run(loaded, manual=False):
-            state.write_text("1" if loaded else "")
+        def run(loaded):
             log.unlink(missing_ok=True)
-            mock = "\n".join([
-                "STATE=%s LOG=%s" % (state, log),
-                'launchctl() { echo "$1" >>"$LOG"; case $1 in print) [ -s "$STATE" ] ;;'
-                ' bootout) : >"$STATE" ;; bootstrap) echo 1 >"$STATE" ;; esac; }',
-                "sleep() { :; }",
-                "export DOTFILES_CONVERGE_MANUAL=1" if manual else "unset DOTFILES_CONVERGE_MANUAL",
-            ])
-            result = self.section(script, "zellij_appearance", mock)
-            return result, [l for l in log.read_text().splitlines() if l != "print"]
+            mock = 'launchctl() { echo "$*" >>%s; [ "$1" = print ] && return %d; return 0; }' % (log, 0 if loaded else 113)
+            gone = 'gone() { echo "retired: $*"; }\n'
+            return self.run_script("set -u\n" + self.lib(script) + gone + mock + "\n" + step), (
+                log.read_text() if log.exists() else "")
 
-        result, calls = run(loaded=False)
-        self.assertEqual(calls, ["bootstrap"])
-        self.assertIn("load the LaunchAgent", result.stdout)
-        result, calls = run(loaded=True, manual=True)
-        self.assertEqual((result.stdout, calls), ("failed=\n", []))
-        result, calls = run(loaded=True)  # its plist or script changed
-        self.assertEqual(calls, ["bootout", "bootstrap"])
-        self.assertTrue(result.stdout.endswith("failed=\n"), result.stdout + result.stderr)
+        result, calls = run(loaded=True)
+        self.assertEqual(result.stdout, "retired: zellij-appearance LaunchAgent\n", result.stderr)
+        self.assertFalse(plist.exists())
+        self.assertIn("bootout gui/%d/com.spencerboucher.zellij-appearance" % os.getuid(), calls)
+        result, calls = run(loaded=False)  # gone: nothing to do
+        self.assertNotIn("bootout", calls)
+        self.assertEqual(result.stdout, "")
 
     def test_macos_defaults_write_only_differences(self):
         script = self.converge()
@@ -1970,8 +1960,6 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
             "node": (".chezmoidata/node.json",),
             "rex-config": ("dot_config/rex/init.lua.tmpl", ".chezmoitemplates/rex-navigation-helper.lua"),
             "rex-tunnel": ("dot_local/bin/executable_rex-nuc-tunnel.tmpl",),
-            "zellij-app": ("private_Library/private_LaunchAgents/com.spencerboucher.zellij-appearance.plist.tmpl",
-                           "dot_local/bin/executable_zellij-appearance"),
         }.items():
             rendered = self.render(self.script_path(name))
             for source in sources:

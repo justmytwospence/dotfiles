@@ -136,32 +136,6 @@ class Themes(unittest.TestCase):
         self.assertIn('theme_light "custom-light"', MANAGED)
 
 
-@unittest.skipUnless(shutil.which("zsh"), "zsh is required")
-class Appearance(unittest.TestCase):
-    """zellij-appearance's one-shot run, with zellij and defaults mocked."""
-
-    def run_once(self, style):
-        with tempfile.TemporaryDirectory() as tmp:
-            bindir, log = Path(tmp), Path(tmp) / "zellij.log"
-            (bindir / "defaults").write_text(f"#!/bin/sh\n[ -n '{style}' ] && echo {style} || exit 1\n")
-            (bindir / "zellij").write_text(
-                '#!/bin/sh\ncase "$1" in\n'
-                'list-sessions) printf "%s\\n" "dotfiles [Created 1h ago] (current)"'
-                ' "homelab [Created 2h ago] (EXITED - attach to resurrect)" "pi-plugins [Created 3m ago]" ;;\n'
-                f'*) echo "$*" >> {log} ;;\nesac\n')
-            for tool in ("defaults", "zellij"):
-                (bindir / tool).chmod(0o755)
-            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", TMPDIR=tmp)
-            subprocess.run([str(ROOT / "dot_local/bin/executable_zellij-appearance")], env=env, check=True, timeout=30)
-            return log.read_text().splitlines()
-
-    def test_running_sessions_follow_the_appearance(self):
-        self.assertEqual(self.run_once("Dark"), ["--session dotfiles action set-dark-theme",
-                                                 "--session pi-plugins action set-dark-theme"])
-        self.assertEqual(self.run_once(""), ["--session dotfiles action set-light-theme",
-                                             "--session pi-plugins action set-light-theme"])
-
-
 @unittest.skipUnless(shutil.which("zellij"), "zellij not installed")
 class Zellij(unittest.TestCase):
     """The deployed directory, as Zellij itself reads it."""

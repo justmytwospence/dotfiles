@@ -151,8 +151,8 @@ behaviour. `zellij terminal --inbox` toggles the inbox panel, for a Raycast hotk
 
 ## Colors
 
-The same as Ghostty and herdr: Selenized light (`custom-light`) when macOS is light,
-Tomorrow Night (`custom-dark`) when it is dark, switching with it. The Zellij themes are
+The same palettes as Ghostty and herdr: Selenized light (`custom-light`) when the terminal
+is light, Tomorrow Night (`custom-dark`) when it is dark. The Zellij themes are
 passthrough, like vim's `ansi` scheme and ttt's: every bar, tab, frame and list color is an
 ANSI index, so the terminal's palette decides it, with the roles both palettes keep (0 and
 8 background shades, 7 dim text, 15 strong text; tmux's black-on-blue current tab, blue
@@ -162,14 +162,19 @@ all there is to it: Ghostty switches its palette. Zellij.app is its own terminal
 themes also carry the palettes (`terminal_colors`), and the window paints whichever theme
 the session is on.
 
-Which theme that is, Zellij learns from the terminal: Ghostty reports its appearance,
-Zellij.app does not (Zellij 0.46.1 and its current main), so its sessions would stay dark.
-A small LaunchAgent, `com.spencerboucher.zellij-appearance` (`~/.local/bin/zellij-appearance
-watch`), sets every running session to macOS's appearance when the appearance changes, and
-each new session as it starts (within a second; a new window can flash dark). It starts no
-process while nothing changes. `zellij-appearance` alone does one pass by hand. Sessions it
-set no longer take the terminal's report, which changes nothing as long as Ghostty follows
-macOS too; the palette's "Dark/light theme (toggle)" overrides it until the next switch.
+Which of the two applies, Zellij learns from the terminal, and only Ghostty tells it:
+Zellij.app does not report macOS's appearance (0.46.1 and Zellij's main), so **its sessions
+stay dark** (Tomorrow Night). Until that is fixed upstream, `Ctrl-b :` > "Dark/light theme
+(toggle)" switches the session you are in by hand. Upstream:
+
+- [zellij#5911](https://github.com/zellij-org/zellij/issues/5911), this bug, was closed as
+  fixed on 2026-11-16, but the link it gives is an unrelated titlebar issue (#5926) and the
+  fix is not in a release.
+- [zellij#5921](https://github.com/zellij-org/zellij/pull/5921), the fix (Zellij.app reports
+  the appearance and follows changes), is an open pull request waiting for a macOS test.
+- [zellij#5945](https://github.com/zellij-org/zellij/issues/5945), open: a session created
+  in the background starts dark even in Ghostty when you switch into it (`zj`, `Ctrl-b C`),
+  until Ghostty's appearance next changes. The same toggle fixes it.
 
 ## What you lose against herdr
 
@@ -206,11 +211,10 @@ macOS too; the palette's "Dark/light theme (toggle)" overrides it until the next
 | Settings | `dot_config/zellij/config.managed.kdl` | merged into `~/.config/zellij/config.kdl` by `modify_config.kdl` (`lib/zellij_config.py`): every top-level setting there wins, blocks whole; anything else the settings screen saves is kept, below a marker. Saving a managed setting from the settings screen works until the next apply. |
 | Keys | `dot_config/zellij/keybinds/tmux.kdl` | a keybinding preset; reloaded live |
 | Themes | `dot_config/zellij/themes/custom.kdl` | generated from Ghostty's palettes: `python3 home/lib/zellij_config.py themes` |
-| Light/dark | `dot_local/bin/executable_zellij-appearance`, `private_Library/private_LaunchAgents/com.spencerboucher.zellij-appearance.plist.tmpl` | log: `~/Library/Logs/zellij-appearance.log` |
 | Helpers | `dot_local/bin/executable_zj`, `executable_zellij-resurrect` | `zj --help` |
 | zsh | `dot_zsh/prompt.zsh` (OSC 133 marks), `dot_zsh/directory_tracking.zsh` (tab names), `dot_zshenv.tmpl` (images and links in Zellij.app) | only active in Zellij |
 | Agent skill | `dot_agents/skills/zellij/SKILL.md` | |
-| Zellij.app | `.chezmoitemplates/converge/zellij-app.sh` | reruns when zellij's version or the light/dark agent changes |
+| Zellij.app | `.chezmoitemplates/converge/zellij-app.sh` | reruns when zellij's version changes |
 
 Zellij reloads config, keys and themes when the files change; layouts and plugin aliases
 need a new session. Tests: `bin/test test_zellij_config test_zsh_config`.

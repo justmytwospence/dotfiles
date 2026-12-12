@@ -23,30 +23,4 @@ converge_zellij_app() {
     fi
 }
 run converge_zellij_app
-
-# The LaunchAgent that keeps Zellij sessions on macOS's light or dark appearance, which
-# Zellij.app does not pass on (~/.local/bin/zellij-appearance). Reloaded when its plist or
-# script changed, so the running watcher is the current one; a manual run only ensures it is
-# loaded.
-converge_zellij_appearance() {
-    local label=com.spencerboucher.zellij-appearance domain="gui/$(id -u)" i
-    local plist="$HOME/Library/LaunchAgents/$label.plist"
-    [ -f "$plist" ] && [ -x "$HOME/.local/bin/zellij-appearance" ] || {
-        echo "zellij-appearance: LaunchAgent or script missing" >&2; return 1;
-    }
-    if launchctl print "$domain/$label" >/dev/null 2>&1; then
-        inputs_changed || return 0
-        step "zellij-appearance: reload the LaunchAgent"
-        launchctl bootout "$domain/$label" || return 1
-        for ((i=0; i<20; i++)); do
-            launchctl print "$domain/$label" >/dev/null 2>&1 || break
-            sleep 0.5
-        done
-    else
-        step "zellij-appearance: load the LaunchAgent"
-    fi
-    launchctl bootstrap "$domain" "$plist" || { sleep 2; launchctl bootstrap "$domain" "$plist"; } || return 1
-    launchctl print "$domain/$label" >/dev/null 2>&1
-}
-run converge_zellij_appearance
 {{- end }}

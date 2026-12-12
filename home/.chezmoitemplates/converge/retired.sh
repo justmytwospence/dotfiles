@@ -259,6 +259,15 @@ if [ -f "$plist" ]; then
     rm -f "$plist" "$HOME/Library/Logs/ssh-enclave.log" && gone "ssh-enclave LaunchAgent"
 fi
 [ -e "$HOME/.ssh/config.d/secure-enclave" ] && rm -f "$HOME/.ssh/config.d/secure-enclave" && gone "~/.ssh/config.d/secure-enclave"
+
+# 2026-12-12: zellij-appearance, a LaunchAgent that set every Zellij session to macOS's
+# light/dark theme because Zellij.app does not report it. Dropped to wait for upstream
+# (zellij-org/zellij#5921, #5911; docs/zellij.md "Colors").
+plist="$HOME/Library/LaunchAgents/com.spencerboucher.zellij-appearance.plist"
+if [ -f "$plist" ] || launchctl print "gui/$(id -u)/com.spencerboucher.zellij-appearance" >/dev/null 2>&1; then
+    launchctl bootout "gui/$(id -u)/com.spencerboucher.zellij-appearance" >/dev/null 2>&1
+    rm -f "$plist" "$HOME/Library/Logs/zellij-appearance.log" && gone "zellij-appearance LaunchAgent"
+fi
 {{- end }}
 
 {{- if eq .host "nuc" }}
