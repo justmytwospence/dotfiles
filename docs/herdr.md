@@ -7,7 +7,7 @@ Homebrew installs it on the Macs; on the NUC it is a pinned release binary in
 
 - **Config**: one template, `home/dot_config/herdr/config.toml.tmpl`, for every host.
   Shared: the `terminal` theme (follows Ghostty's light/dark), cwd-following
-  splits, in-app toasts (`delivery = "herdr"`, top right), the priority-sorted
+  splits, no in-app notification popups (`delivery = "off"`), the priority-sorted
   Agents panel, symbol status indicators, one sidebar row per agent, pane history
   across restarts, 50 MB scrollback. Per host: the NUC opens new panes in
   `~/Projects/homelab`; prefix+c opens new spaces in `~/Projects` on the Macs and
@@ -68,10 +68,8 @@ Homebrew installs it on the Macs; on the NUC it is a pinned release binary in
   pi children in a tab, a split or a new worktree's space and relays their replies.
 - **Agent skill**: `home/dot_agents/skills/herdr/SKILL.md` lets an agent drive the
   multiplexer it runs inside. It self-gates on `HERDR_ENV=1`.
-- **Alerts**: an agent on any connected machine turning blocked or done raises a
-  toast, except on the tab you are viewing. Clicking it, or `Ctrl-b o` while it
-  shows, focuses that agent's pane on its machine. These built-in toasts remain
-  enabled for remote coverage; sounds still play. `done` means finished and not
+- **Alerts**: built-in notification popups are disabled for all connected machines;
+  native Mac alerts and sounds remain enabled. `done` means finished and not
   yet viewed: looking at the agent drops it to idle.
 - **Native Mac alerts**: [herdr-native-notify](https://github.com/justmytwospence/herdr-native-notify),
   pinned for Macs in `home/.chezmoidata/herdr_plugins.json`; its install builds and
@@ -107,8 +105,8 @@ Homebrew installs it on the Macs; on the NUC it is a pinned release binary in
   remote plugin is installed. An explicit target is
   `herdr-native-notify connect nuc` (default session). Normal SSH config/authentication
   remains authoritative. Arbitrary SSH windows are not silently monitored.
-  Local-only TUI suppression in a federated window still needs upstream Herdr
-  support. The native removal API also removes
+  TUI notification popups are disabled client-wide, including federated machines.
+  The native removal API also removes
   Notification Center history; desktop presentation timing is OS-controlled and
   best effort. Deployment/testing details are in the plugin's README.
 
