@@ -98,6 +98,12 @@ Hooks are merged per event: the repo's first, then live hooks the repo does not
 already have. Hooks naming retired tools (Superset, moshi-hook, Orca, tmux-agents) are purged everywhere. To share a hook a tool
 installed on one host, paste it into the managed file.
 
+### Lid Caffeine
+
+With keep-awake enabled and SwiftBar running, Lid Caffeine turns off the built-in backlight when the lid closes and restores the previous brightness on opening. It does not change external displays. A private runtime file retains the saved brightness across plugin restarts. To check the current state without changing it, run `~/.config/swiftbar/plugins/lid-caffeine.30s.sh --probe`.
+
+Backlight control uses macOS's unsupported DisplayServices API and may stop working after a system update. The Mac still uses battery and generates heat while awake; don't leave it running in a closed bag.
+
 ### CodexBar
 
 On Macs, `home/.chezmoidata/codexbar.json` declares the non-secret display,
