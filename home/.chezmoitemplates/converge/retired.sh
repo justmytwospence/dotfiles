@@ -33,7 +33,6 @@ if command -v brew >/dev/null 2>&1 && brew list --formula syncthing >/dev/null 2
     if [ ! -e "$HOME/Library/LaunchAgents/homebrew.mxcl.syncthing.plist" ] &&
        ! launchctl print "gui/$(id -u)/homebrew.mxcl.syncthing" >/dev/null 2>&1 &&
        [ -d "$syncthing_backup" ] && [ -f "$syncthing_backup/config.xml" ] &&
-       [ "$(defaults read com.github.xor-gate.syncthing-macosx StartAtLogin 2>/dev/null || true)" = 1 ] &&
        pgrep -f '^/Applications/Syncthing.app/Contents/Resources/syncthing/syncthing( |$)' >/dev/null 2>&1 &&
        ! pgrep -f '^(/opt/homebrew|/usr/local)/(opt|Cellar)/syncthing/' >/dev/null 2>&1 &&
        codesign --verify -R "=$syncthing_requirement and identifier \"com.github.xor-gate.syncthing-macosx\"" "$syncthing_app" >/dev/null 2>&1 &&

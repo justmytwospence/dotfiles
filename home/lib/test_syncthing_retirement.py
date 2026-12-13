@@ -102,7 +102,7 @@ esac
                          ["brew <uninstall> <--formula> <syncthing>"] * count)
 
     def test_gate_rejects_incomplete_migration(self):
-        cases = ({"REGISTERED": "1"}, {"LOGIN_MISSING": "1"}, {"APP_MISSING": "1"},
+        cases = ({"REGISTERED": "1"}, {"APP_MISSING": "1"},
                  {"OLD_RUNNING": "1"}, {"BAD_APP_SIGNATURE": "1"},
                  {"BAD_DAEMON_SIGNATURE": "1"})
         for conditions in cases:
@@ -126,8 +126,10 @@ esac
         self.assert_uninstalls(self.run_gate(), 0)
         self.assertTrue(self.backup.is_dir())
 
-    def test_complete_migration_uninstalls_once(self):
-        self.assert_uninstalls(self.run_gate(), 1)
+    def test_complete_migration_uninstalls_once_with_startup_disabled(self):
+        commands = self.run_gate(LOGIN_MISSING="1")
+        self.assert_uninstalls(commands, 1)
+        self.assertFalse(any(line.startswith("defaults ") for line in commands))
 
     def test_missing_formula_is_noop(self):
         commands = self.run_gate(FORMULA_MISSING="1")
