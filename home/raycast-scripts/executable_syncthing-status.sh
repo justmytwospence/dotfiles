@@ -21,7 +21,7 @@ def get(path):
 try:
     config = get("/rest/config")
 except OSError as e:
-    sys.exit(f"Syncthing is not answering on 127.0.0.1:8384 ({e}); brew services start syncthing")
+    sys.exit(f"Syncthing is not answering on 127.0.0.1:8384 ({e}); check the current service/app and docs/macos-privacy.md (never run both)")
 names = {d["deviceID"]: d["name"] for d in config["devices"]}
 print("== Folders")
 if not config["folders"]:

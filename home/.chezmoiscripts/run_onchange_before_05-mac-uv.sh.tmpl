@@ -1,0 +1,7 @@
+{{- $body := includeTemplate ".chezmoitemplates/converge/mac-uv.sh" . -}}
+{{- if trim $body -}}
+{{ template "converge/head.sh" . }}
+# inputs: {{ include ".chezmoidata/macos-tools.json" | sha256sum }}
+{{ $body }}
+{{ template "converge/tail.sh" . }}
+{{- end -}}

@@ -88,7 +88,7 @@ contract` against its protocol). For Shipshape and PiFi, push, then bump `ref` i
 | Network | VPN & Tailscale Status | Tunnels, tailnet peers, resolvers, reachability |
 | Syncthing | Syncthing Status | This Mac's folders and devices (local API) |
 | Services | Local Services | This Mac's own LaunchAgents and brew services |
-| Services | Restart Local Service | `launchctl kickstart -k` for dotfiles-owned agents (confirmed) |
+| Services | Restart Local Service | `launchctl kickstart -k` for dotfiles-owned agents; Syncthing uses its local restart API (confirmed) |
 | Agents | Agent Usage | `codeburn status`, AgentsView's last 7 days |
 | Agents | Open AgentsView | Starts its daemon if needed, opens the browser UI |
 | Local Models | Local Models (mac-pro) | llama-swap routes and loaded models, LM Studio, memory |
@@ -96,8 +96,11 @@ contract` against its protocol). For Shipshape and PiFi, push, then bump `ref` i
 | System | Toggle Lid Sleep | Existing |
 
 Package upgrades: Homebrew installs belong to `~/.Brewfile`; the Brew extension and Upgrade
-Packages only upgrade. uv upgrades reuse each tool's receipt, so the release cooldown and
-pins hold (`docs/cooldown.md`). npm globals and Pi packages are provisioning's.
+Packages only upgrade. It self-updates standalone uv before upgrading tools; tool upgrades
+reuse each receipt, so the Python-package cooldown and pins hold (`docs/cooldown.md`). The
+uv executable itself has no age gate. Syncthing may still be owned by its Brew service
+until locally migrated to Syncthing.app; see `docs/macos-privacy.md`. npm globals and Pi
+packages are provisioning's.
 
 ## Changing it
 

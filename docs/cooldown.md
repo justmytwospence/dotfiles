@@ -30,7 +30,10 @@ This repository holds the user-level half, which covers what is installed on my 
 Not covered: Homebrew (no setting; it reviews and delays risky ecosystems itself), cargo (only
 the unstable `min-publish-age`), deno (only the unstable `--min-dep-age`, no global config)
 and gem. Its `npm` and `uv` Brewfile entries go through npm and uv and so follow the settings
-above.
+above. On Macs, Astral's standalone uv executable is bootstrapped at a pinned version and
+updated with `uv self update`; its executable updates have no native age gate, just as the
+former Homebrew formula did. `exclude-newer` still governs Python packages and tool upgrades,
+not the uv executable. Linux uv installation is unchanged.
 
 CI runners and Docker builds never see `$HOME`, so each project repository carries its own
 half: `[tool.uv] exclude-newer` in `pyproject.toml` (with `uv sync --locked`, which checks

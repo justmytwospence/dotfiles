@@ -85,6 +85,7 @@ class Deployment(unittest.TestCase):
     def test_converge_sections_per_host(self):
         expected = {
             "retired": set(self.HOSTS),
+            "mac_uv": {"mac-pro", "mac-air"},
             "brew_bundle": {"mac-pro", "mac-air"},
             "node": {"mac-pro", "mac-air"},
             "linux_tools": {"nuc", "agentbox-box"},
@@ -118,6 +119,9 @@ class Deployment(unittest.TestCase):
                 for name, hosts in expected.items():
                     self.assertEqual("\nrun converge_%s\n" % name in script, host in hosts, name)
                 self.assertEqual("paseo-setup" in script, host.startswith("mac-"))
+                if host.startswith("mac-"):
+                    self.assertLess(script.index("run converge_mac_uv\n"), script.index("run converge_retired\n"))
+                    self.assertLess(script.index("run converge_retired\n"), script.index("run converge_brew_bundle\n"))
 
     def test_pifi_herdr_profiles_use_the_deployed_cli_without_replacing_local_settings(self):
         override = 'PIFI_CLI="$HOME/.local/bin/pifi-deployed-dev"\n'
@@ -1935,7 +1939,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
         self.assertEqual(run("inputs_changed || echo no", DOTFILES_CONVERGE_MANUAL="1").stdout, "no\n")
 
     SCRIPT_HOSTS = {
-        "bootstrap": set(HOSTS),
+        "bootstrap": set(HOSTS), "mac-uv": {"mac-pro", "mac-air"},
         "retired": set(HOSTS), "uv-tools": set(HOSTS), "pi-packages": set(HOSTS), "pi-models": set(HOSTS), "project-mcp": set(HOSTS),
         "brew-bundle": {"mac-pro", "mac-air"}, "node": {"mac-pro", "mac-air"}, "aac-touchid": {"mac-pro", "mac-air"},
         "herdr-menu": {"mac-pro", "mac-air"}, "paseo": {"mac-pro", "mac-air"},
@@ -1985,6 +1989,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
             "project-mcp": ("dot_config/mcp/mcp.managed.json", "lib/agent_settings.py"),
             "retired": ("lib/retire_heeler.py",),
             "uv-tools": ("lib/uv_tools.py",),
+            "mac-uv": (".chezmoidata/macos-tools.json",),
             "node": (".chezmoidata/node.json",),
             "rex-config": ("dot_config/rex/init.lua.tmpl", ".chezmoitemplates/rex-navigation-helper.lua"),
             "rex-tunnel": ("dot_local/bin/executable_rex-nuc-tunnel.tmpl",),
@@ -1998,7 +2003,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
 
     def test_all_host_script_and_config_syntax(self):
         names = sorted(p.name for p in (ROOT / ".chezmoiscripts").iterdir())
-        self.assertEqual(len(names), 28)
+        self.assertEqual(len(names), 29)
         self.assertTrue(all(n.startswith("run_onchange_") and n.endswith(".sh.tmpl") for n in names), names)
         for host in self.HOSTS:
             self.configure(host)

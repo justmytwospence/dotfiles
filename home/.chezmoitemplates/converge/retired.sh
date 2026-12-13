@@ -8,6 +8,42 @@
 converge_retired() {
 gone() { echo "retired: $*"; }
 
+{{- if hasPrefix "mac-" .host }}
+{{ includeTemplate ".chezmoitemplates/converge/mac-uv-verify.sh" . }}
+# 2026-12-13: remove Homebrew uv only after the signed standalone pair and receipt
+# are independently verified; --keep-going may continue after bootstrap fails.
+if command -v brew >/dev/null 2>&1 && brew list --formula uv >/dev/null 2>&1; then
+    if mac_uv_ready; then
+        brew uninstall --formula uv >/dev/null || return 1
+        gone "uv (brew formula; migrated to standalone)"
+    else
+        echo "retired: signed standalone uv is not ready; keeping Homebrew uv" >&2
+        return 1
+    fi
+fi
+
+# 2026-12-13: the signed Syncthing app replaces the ad-hoc Brew daemon, but
+# installing the cask must never interrupt a working service. Local migration is
+# documented in docs/macos-privacy.md; only retire the unused formula afterward.
+if command -v brew >/dev/null 2>&1 && brew list --formula syncthing >/dev/null 2>&1; then
+    syncthing_app=/Applications/Syncthing.app
+    syncthing_daemon="$syncthing_app/Contents/Resources/syncthing/syncthing"
+    syncthing_backup="$HOME/.local/state/dotfiles/backups/syncthing-before-app-2026-12-13"
+    syncthing_requirement='anchor apple generic and certificate leaf[subject.OU] = "LQE5SYM783" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+    if [ ! -e "$HOME/Library/LaunchAgents/homebrew.mxcl.syncthing.plist" ] &&
+       ! launchctl print "gui/$(id -u)/homebrew.mxcl.syncthing" >/dev/null 2>&1 &&
+       [ -d "$syncthing_backup" ] && [ -f "$syncthing_backup/config.xml" ] &&
+       [ "$(defaults read com.github.xor-gate.syncthing-macosx StartAtLogin 2>/dev/null || true)" = 1 ] &&
+       pgrep -f '^/Applications/Syncthing.app/Contents/Resources/syncthing/syncthing( |$)' >/dev/null 2>&1 &&
+       ! pgrep -f '^(/opt/homebrew|/usr/local)/(opt|Cellar)/syncthing/' >/dev/null 2>&1 &&
+       codesign --verify -R "=$syncthing_requirement and identifier \"com.github.xor-gate.syncthing-macosx\"" "$syncthing_app" >/dev/null 2>&1 &&
+       codesign --verify -R "=$syncthing_requirement and identifier \"syncthing\"" "$syncthing_daemon" >/dev/null 2>&1; then
+        brew uninstall --formula syncthing >/dev/null || return 1
+        gone "syncthing (brew formula; migrated to Syncthing.app)"
+    fi
+fi
+{{- end }}
+
 # 2026-10-30: project policy is repository-owned. Verify replacements on this
 # machine before retiring covered generated files/grants; absent replacements stay.
 python3 -B {{ joinPath .chezmoi.sourceDir "lib/retire_project_policy.py" | quote }} || return 1

@@ -76,7 +76,8 @@ Provisioning is one chezmoi `run_onchange_` script per concern in `.chezmoiscrip
 | Script (`run_onchange_{before,after}_NN-<name>.sh.tmpl`) | Job | Reruns when |
 |---|---|---|
 | `before_00-bootstrap` | Mac Xcode CLT and Homebrew; Linux NodeSource (NUC) and the apt list (sudo only when something is missing) | its rendered text (the apt list, node major) changes |
-| `00-retired` | ensure-absent steps for what this repo retired | `retired.sh` or its helpers change |
+| `before_05-mac-uv` | bootstrap and verify Astral's signed standalone uv on Macs; self-updates remain user-owned | Mac uv data or script changes |
+| `00-retired` | ensure-absent steps for what this repo retired, including the Mac uv retirement and gated Syncthing formula retirement | `retired.sh` or its helpers change |
 | `05-login-shell` | zsh as login shell, Rust default toolchain | its text changes |
 | `10-brew-bundle` (Macs) | `brew bundle install --no-upgrade` | the Brewfile changes |
 | `11-linux-tools` (NUC, boxes) | uv, npm, pnpm tools and vendor installers from `linux.json` | `linux.json` changes |
@@ -106,6 +107,7 @@ Provisioning is one chezmoi `run_onchange_` script per concern in `.chezmoiscrip
 - Test with `bin/test test_plugin_deployment` (all of them: `bin/test`): every host renders and passes `bash -n`, and sections are exercised with mocked commands. After a landing, `chezmoi status` is empty and a second apply prints nothing.
 
 - Several installers swallow failures: exit 0 does not prove success. Verify plugin/skill/service state; a script that checks real state retries on the next apply. Never reset chezmoi's persistent state to rerun anything.
+- Macs use Astral's standalone signed uv (bootstrap pin in `.chezmoidata/macos-tools.json`, updates via `uv self update`) and Syncthing.app (native login item and Sparkle updates after local migration). Existing Syncthing Brew services remain in place until locally migrated; see `docs/macos-privacy.md`. Linux uv is unchanged.
 - Macs declare formula/cask/npm/uv dependencies in `dot_Brewfile.tmpl`, with desk-only dependencies in its role branch. Install does not upgrade or uninstall. Preview `brew bundle cleanup --global` before any authorized `--force` cleanup; retiring a deployed tool needs its step in `converge/retired.sh`.
 - Linux hosts (`nuc`, `agentbox-box`) declare apt, release-binary, npm, uv and installer dependencies in `.chezmoidata/linux.json` (`docs/linux-packages.md`). Release binaries are pinned externals; bump them only with `python3 home/lib/linux_releases.py pin <name>`, which picks the newest release past the cooldown (herdr is `"cooldown": false`; `--tag` takes a newer release we need now) and records checksums. Everything is install-only.
 - Maintained plugins are developed under `~/Projects`, never in installed copies. Follow `docs/plugins.md` for native local testing and publication. Publish first, then edit the pins: Pi specs in `private_dot_pi/private_agent/settings.managed.json` (release tags, each with its commit in `.chezmoidata/pi_tag_commits.json`), Herdr refs in `.chezmoidata/herdr_plugins.json`, chezmoi external URLs and checksums in `.chezmoiexternal.toml.tmpl`; the provisioning scripts install them. There is no custom plugin manager.
@@ -173,5 +175,6 @@ After sync, verify archives with scoped `chezmoi verify --exclude scripts`, Pi G
 - `docs/agentbox.md`: box bootstrap
 - `docs/linux-packages.md`: Linux package manifest
 - `docs/cooldown.md`: release cooldown, exemptions and per-tool overrides
+- `docs/macos-privacy.md`: signed Mac uv and Syncthing ownership, migration and privacy identity
 - `docs/git-status.md`: the shared git status line
 - `docs/jupyter.md`: Jupyter and IPython (extras)
