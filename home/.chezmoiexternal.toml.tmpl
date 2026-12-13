@@ -108,17 +108,6 @@ path = "aac-touchid"
 executable = true
 {{- end }}
 
-{{ if eq .chezmoi.os "darwin" -}}
-# HerdrMenu, the menu bar app for herdr (upstream; includes our saved SSH machines PR): source only.
-# The converge script's herdr-menu section builds it into ~/Applications. Pin in .chezmoidata/herdr_menu.json.
-[".local/share/herdr-menu"]
-type = "archive"
-url = "https://github.com/pierre-charles/herdr-menu/archive/{{ .herdrMenu.commit }}.tar.gz"
-checksum.sha256 = {{ .herdrMenu.sha256 | quote }}
-stripComponents = 1
-exact = true
-{{- end }}
-
 {{ if eq .host "mac-pro" -}}
 # llama.cpp's own macOS build for the local GGUF routes (docs/local-models.md):
 # llama-swap runs .local/opt/llama.cpp/llama-server. Pin in .chezmoidata/local_models.json.

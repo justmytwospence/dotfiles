@@ -10,6 +10,64 @@ gone() { echo "retired: $*"; }
 
 {{- if hasPrefix "mac-" .host }}
 {{ includeTemplate ".chezmoitemplates/converge/mac-uv-verify.sh" . }}
+# 2026-12-13: HerdrMenu is retired, not Herdr itself. Preserve the bundle until
+# its SMAppService login item is disabled, so macOS can unregister it properly.
+herdr_menu_app="$HOME/Applications/HerdrMenu.app"
+if [ -e "$herdr_menu_app" ]; then
+    herdr_menu_btm=$(LC_ALL=C sfltool dumpbtm) || { echo "retired: cannot inspect HerdrMenu login item" >&2; return 1; }
+    HERDR_MENU_BTM="$herdr_menu_btm" python3 -B - <<'PY' || return 1
+import os, re, sys
+records = re.split(r"(?m)^\s*#\d+:\s*$", os.environ["HERDR_MENU_BTM"])
+for record in records:
+    fields = dict(re.findall(r"(?m)^\s*(Bundle Identifier|Identifier|Disposition):\s*(.*)$", record))
+    if fields.get("Bundle Identifier") != "dev.pierre-charles.herdr-menu" and fields.get("Identifier") != "2.dev.pierre-charles.herdr-menu":
+        continue
+    disposition = re.match(r"^\[([^]]*)\]", fields.get("Disposition", ""))
+    if not disposition:
+        print("retired: cannot parse HerdrMenu login item status", file=sys.stderr)
+        sys.exit(1)
+    if "enabled" in {part.strip() for part in disposition.group(1).split(",")}:
+        print("retired: disable HerdrMenu Launch at login in its menu, then run bin/converge retired", file=sys.stderr)
+        sys.exit(1)
+PY
+fi
+herdr_menu_pattern=$(printf '%s' "$herdr_menu_app/Contents/MacOS/HerdrMenu" | sed 's/[][\\.^$*+?(){}|]/\\&/g') || return 1
+if pgrep -f "^${herdr_menu_pattern}([[:space:]]|$)" >/dev/null 2>&1; then
+    pkill -f "^${herdr_menu_pattern}([[:space:]]|$)" || { echo "retired: cannot stop HerdrMenu" >&2; return 1; }
+else
+    herdr_menu_status=$?
+    if [ "$herdr_menu_status" -ne 1 ]; then
+        echo "retired: cannot inspect HerdrMenu processes" >&2
+        return 1
+    fi
+fi
+for p in "$herdr_menu_app" "$HOME/Library/Caches/dev.pierre-charles.herdr-menu" "$HOME/Library/Saved Application State/dev.pierre-charles.herdr-menu.savedState"; do
+    if [ -e "$p" ] || [ -L "$p" ]; then
+        rm -rf "$p" || return 1
+        gone "$p"
+    fi
+done
+if defaults read dev.pierre-charles.herdr-menu >/dev/null 2>&1; then
+    defaults delete dev.pierre-charles.herdr-menu >/dev/null || return 1
+    gone "HerdrMenu preferences"
+fi
+p="$HOME/Library/Preferences/dev.pierre-charles.herdr-menu.plist"
+if [ -e "$p" ] || [ -L "$p" ]; then
+    rm -f "$p" || return 1
+    gone "$p"
+fi
+p="$HOME/.local/share/herdr-menu"
+if [ -d "$p" ] && [ ! -L "$p" ] && [ ! -e "$p/.git" ] && [ ! -L "$p/.git" ]; then
+    rm -rf "$p" || return 1
+    gone "$p"
+fi
+p="$HOME/.local/state/dotfiles/converge/herdr-menu"
+if [ -e "$p" ] || [ -L "$p" ]; then
+    rm -f "$p" || return 1
+    gone "$p"
+fi
+# End HerdrMenu retirement
+
 # 2026-12-13: remove Homebrew uv only after the signed standalone pair and receipt
 # are independently verified; --keep-going may continue after bootstrap fails.
 if command -v brew >/dev/null 2>&1 && brew list --formula uv >/dev/null 2>&1; then
@@ -21,6 +79,7 @@ if command -v brew >/dev/null 2>&1 && brew list --formula uv >/dev/null 2>&1; th
         return 1
     fi
 fi
+
 
 # 2026-12-13: the signed Syncthing app replaces the ad-hoc Brew daemon, but
 # installing the cask must never interrupt a working service. Local migration is
@@ -41,6 +100,7 @@ if command -v brew >/dev/null 2>&1 && brew list --formula syncthing >/dev/null 2
         gone "syncthing (brew formula; migrated to Syncthing.app)"
     fi
 fi
+
 {{- end }}
 
 # 2026-10-30: project policy is repository-owned. Verify replacements on this
@@ -629,8 +689,8 @@ for p in .local/bin/slackcli .local/bin/slack-agent .agents/skills/slackcli; do
 done
 {{- end }}
 
-# 2026-11-17: converge stamps, replaced by chezmoi's run_onchange_ state. The four that
-# adopt a running service (aac-touchid, herdr-menu, rex-tunnel, tor-client) delete their
+# 2026-11-17: converge stamps, replaced by chezmoi's run_onchange_ state. The three that
+# adopt a running service (aac-touchid, rex-tunnel, tor-client) delete their
 # own stamp through `adopted`.
 for f in brew-bundle herdr-stale-server paseo rex-config rex-unit; do
     [ -f "$HOME/.local/state/dotfiles/converge/$f" ] && rm -f "$HOME/.local/state/dotfiles/converge/$f" && gone "converge stamp $f"

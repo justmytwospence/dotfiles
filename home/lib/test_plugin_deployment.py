@@ -95,7 +95,6 @@ class Deployment(unittest.TestCase):
             "pi_models": set(self.HOSTS),
             "herdr_plugins": {"mac-pro", "mac-air", "nuc"},
             "aac_touchid": {"mac-pro", "mac-air"},
-            "herdr_menu": {"mac-pro", "mac-air"},
             "paseo": {"mac-pro", "mac-air"},
             "zellij_app": {"mac-pro", "mac-air"},
             "omnigent_host": {"mac-pro", "mac-air"},
@@ -1942,7 +1941,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
         "bootstrap": set(HOSTS), "mac-uv": {"mac-pro", "mac-air"},
         "retired": set(HOSTS), "uv-tools": set(HOSTS), "pi-packages": set(HOSTS), "pi-models": set(HOSTS), "project-mcp": set(HOSTS),
         "brew-bundle": {"mac-pro", "mac-air"}, "node": {"mac-pro", "mac-air"}, "aac-touchid": {"mac-pro", "mac-air"},
-        "herdr-menu": {"mac-pro", "mac-air"}, "paseo": {"mac-pro", "mac-air"},
+        "paseo": {"mac-pro", "mac-air"},
         "zellij-app": {"mac-pro", "mac-air"},
         "omnigent-host": {"mac-pro", "mac-air"}, "macos-defaults": {"mac-pro", "mac-air"},
         "codexbar": {"mac-pro", "mac-air"}, "rex-tunnel": {"mac-pro", "mac-air"},
@@ -2003,7 +2002,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
 
     def test_all_host_script_and_config_syntax(self):
         names = sorted(p.name for p in (ROOT / ".chezmoiscripts").iterdir())
-        self.assertEqual(len(names), 29)
+        self.assertEqual(len(names), 28)
         self.assertTrue(all(n.startswith("run_onchange_") and n.endswith(".sh.tmpl") for n in names), names)
         for host in self.HOSTS:
             self.configure(host)
@@ -2029,6 +2028,141 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
             self.assertTrue(external["exact"])
             self.assertRegex(external["url"], r"/archive/[0-9a-f]{40}\.tar\.gz$")
             self.assertRegex(external["checksum"]["sha256"], r"^[0-9a-f]{64}$")
+
+    def herdr_menu_retirement(self, setup=""):
+        script = self.converge()
+        start = script.index("# 2026-12-13: HerdrMenu is retired")
+        end = script.index("# End HerdrMenu retirement", start)
+        mocks = '''
+    sfltool() { printf '%s' "${BTM-}"; return "${BTM_STATUS-0}"; }
+    pgrep() { return "${PGREP_STATUS-1}"; }
+    pkill() { return "${PKILL_STATUS-0}"; }
+    defaults() {
+        [ "$2" = dev.pierre-charles.herdr-menu ] || return 2
+        case "$1" in
+            read) [ -e "$HOME/preferences-present" ] ;;
+            delete) rm "$HOME/preferences-present" ;;
+            *) return 2 ;;
+        esac
+    }
+'''
+        return self.run_script('gone() { echo "retired: $*"; }\nf() {\n' + script[start:end]
+                               + '\n}\nf\n', mocks + setup)
+
+    def test_herdr_menu_login_item_gate(self):
+        app = self.home / "Applications/HerdrMenu.app"
+        app.mkdir(parents=True)
+        record = "#0:\n    Bundle Identifier: dev.pierre-charles.herdr-menu\n    Disposition: {}\n"
+        cases = (
+            ("absent", "", 0, True, ""),
+            ("disabled", record.format("[allowed, visible]"), 0, True, ""),
+            ("enabled", record.format("[allowed, enabled, visible]"), 0, False, "disable HerdrMenu"),
+            ("identifier", "#0:\n Identifier: 2.dev.pierre-charles.herdr-menu\n Disposition: [enabled]\n", 0, False, "disable HerdrMenu"),
+            ("malformed", record.format("unknown"), 0, False, "cannot parse"),
+            ("unrelated", "#0:\n Bundle Identifier: other\n Disposition: [enabled]\n" + record.format("[disabled]"), 0, True, ""),
+            ("error", "", 2, False, "cannot inspect"),
+        )
+        for name, btm, status, succeeds, message in cases:
+            with self.subTest(name=name):
+                app.mkdir(parents=True, exist_ok=True)
+                setup = "BTM=%s\nBTM_STATUS=%s\n" % (shlex.quote(btm), status)
+                result = self.herdr_menu_retirement(setup)
+                self.assertEqual(result.returncode == 0, succeeds, result.stderr)
+                self.assertEqual(app.exists(), not succeeds)
+                self.assertIn(message, result.stderr)
+
+    def test_herdr_menu_process_matching_and_failures(self):
+        # Regex metacharacters in HOME must not broaden the process match.
+        self.home = self.base / "home.[x]+"
+        self.home.mkdir()
+        executable = str(self.home / "Applications/HerdrMenu.app/Contents/MacOS/HerdrMenu")
+        processes = [executable, executable + " --flag", executable + "Helper",
+                     executable.replace("home.[x]+", "homeZx"), "/usr/bin/herdr"]
+        process_file = self.base / "processes"
+        process_file.write_text("\n".join(processes) + "\n")
+        matches = self.base / "matches"
+        setup = '''
+    pgrep() { grep -E -- "$2" %s > %s; }
+    pkill() { grep -E -- "$2" %s > %s; }
+''' % tuple(map(shlex.quote, (str(process_file), str(matches), str(process_file), str(matches))))
+        result = self.herdr_menu_retirement(setup)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(matches.read_text().splitlines(), processes[:2])
+        for setup, message in (("PGREP_STATUS=2", "cannot inspect HerdrMenu processes"),
+                               ("PGREP_STATUS=0; PKILL_STATUS=2", "cannot stop HerdrMenu")):
+            with self.subTest(setup=setup):
+                result = self.herdr_menu_retirement(setup)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+
+    def test_herdr_menu_cleanup_idempotent_and_preserves_herdr(self):
+        paths = ("Applications/HerdrMenu.app", "Library/Caches/dev.pierre-charles.herdr-menu",
+                 "Library/Saved Application State/dev.pierre-charles.herdr-menu.savedState",
+                 ".local/share/herdr-menu")
+        for path in paths:
+            (self.home / path).mkdir(parents=True)
+        files = ("Library/Preferences/dev.pierre-charles.herdr-menu.plist",
+                 ".local/state/dotfiles/converge/herdr-menu", "preferences-present",
+                 ".local/share/herdr/keep", "Library/Preferences/dev.herdr.plist")
+        for path in files:
+            p = self.home / path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("keep")
+        for host in ("mac-pro", "mac-air"):
+            self.configure(host)
+            result = self.herdr_menu_retirement()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(bool(result.stdout), host == "mac-pro")
+            for path in paths + files[:3]:
+                self.assertFalse(os.path.lexists(self.home / path), path)
+            for path in files[3:]:
+                self.assertTrue((self.home / path).exists())
+            result = self.herdr_menu_retirement()
+            self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+    def test_herdr_menu_archive_preserves_symlinks_and_git(self):
+        archive = self.home / ".local/share/herdr-menu"
+        archive.parent.mkdir(parents=True)
+        target = self.home / "work"
+        target.mkdir()
+        for kind in ("symlink", "broken", "git-dir", "git-file", "git-link"):
+            with self.subTest(kind=kind):
+                if kind in ("symlink", "broken"):
+                    archive.symlink_to(target if kind == "symlink" else self.home / "missing")
+                else:
+                    archive.mkdir()
+                    git = archive / ".git"
+                    if kind == "git-dir":
+                        git.mkdir()
+                    elif kind == "git-file":
+                        git.write_text("gitdir: elsewhere")
+                    else:
+                        git.symlink_to(self.home / "missing")
+                result = self.herdr_menu_retirement()
+                self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+                self.assertTrue(os.path.lexists(archive))
+                self.assertTrue(target.is_dir())
+                if archive.is_symlink():
+                    archive.unlink()
+                else:
+                    shutil.rmtree(archive)
+
+    def test_herdr_menu_cleanup_errors_and_linux_exclusion(self):
+        archive = self.home / ".local/share/herdr-menu"
+        archive.mkdir(parents=True)
+        result = self.herdr_menu_retirement("rm() { return 1; }")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(archive.exists())
+        result = self.herdr_menu_retirement('defaults() { [ "$1" = read ]; }')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(archive.exists())
+        self.assertNotIn('[".local/share/herdr-menu"]', (ROOT / '.chezmoiexternal.toml.tmpl').read_text())
+        for host in ("nuc", "agentbox-box"):
+            self.configure(host)
+            script = self.converge()
+            self.assertNotIn("# End HerdrMenu retirement", script)
+            self.assertNotIn('herdr_menu_app=', script)
+            self.assertTrue(archive.exists())
 
     RETIRED_CLAUDE = ("claude-auto-effort", "claude-cache-guard", "claude-marimo",
                       "claude-prose-width", "claude-tool-gate")
