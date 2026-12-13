@@ -119,6 +119,34 @@ class Deployment(unittest.TestCase):
                     self.assertEqual("\nrun converge_%s\n" % name in script, host in hosts, name)
                 self.assertEqual("paseo-setup" in script, host.startswith("mac-"))
 
+    def test_pifi_herdr_profiles_use_the_deployed_cli_without_replacing_local_settings(self):
+        override = 'PIFI_CLI="$HOME/.local/bin/pifi-deployed-dev"\n'
+        live = '# Local settings\nPIFI_CLI="node old.js"\nPIFI_VIEW="vo"\nPIFI_CLIENT_CONFIG="/local/client.json"\n'
+        expected = live.replace('PIFI_CLI="node old.js"\n', override)
+        for name in ("default", "fieldgoal", "vo", "pifi-dev"):
+            with self.subTest(name=name):
+                script = self.render(f"dot_config/private_pifi-herdr/modify_private_{name}.env.tmpl")
+                for before, after in (("", override), (live, expected), (expected, expected)):
+                    actual = subprocess.check_output(["sh", "-c", script], input=before, text=True)
+                    self.assertEqual(actual, after)
+
+        wrapper = ROOT / "dot_local/bin/executable_pifi-deployed-dev"
+        fake_node = self.base / "node"
+        fake_node.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        fake_node.chmod(0o755)
+        result = subprocess.check_output(["sh", str(wrapper), "herdr", "pane", "session id"],
+                                         text=True, env=dict(os.environ, HOME=str(self.home),
+                                                             PATH=f"{self.base}:{os.environ['PATH']}"))
+        self.assertEqual(result.splitlines(), [
+            str(self.home / "Library/Application Support/pifi-app/packages/cli/dist/main.js"),
+            "herdr", "pane", "session id",
+        ])
+        self.assertNotIn(".config/pifi-herdr\n", self.render(".chezmoiignore"))
+        for host in ("mac-air", "nuc", "agentbox-box"):
+            ignore = self.render(".chezmoiignore", {"host": host})
+            self.assertIn(".config/pifi-herdr\n", ignore)
+            self.assertIn(".local/bin/pifi-deployed-dev\n", ignore)
+
     def test_pi_models_fingerprint_order_and_manual_discovery(self):
         path = ".chezmoiscripts/run_onchange_after_21-pi-models.sh.tmpl"
         override = {"chezmoi": {"homeDir": str(self.home)}}

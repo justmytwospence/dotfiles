@@ -116,6 +116,15 @@ does not run its startup hook: invoke its reapply action or restart Herdr.
 To leave a Herdr development link, unlink it and reinstall its configured ref
 using the native commands.
 
+## PiFi's Herdr client on the desk Mac
+
+The `default`, `vo`, `fieldgoal`, and `pifi-dev` Herdr profiles use the deployed dev CLI in
+`~/Library/Application Support/pifi-app`. Dotfiles manages only `PIFI_CLI` in those
+profiles, through `~/.local/bin/pifi-deployed-dev`, which quotes the path that Herdr's
+launcher would otherwise split on spaces. Coordinator selection, bindings, and other
+environment settings stay machine-local. The explicit `vo-dev` and `fieldgoal-dev`
+source-checkout profiles are not managed. Other hosts are unchanged.
+
 ## The plugins
 
 Pi suite components (the **suite** is pinned in `settings.managed.json`; develop

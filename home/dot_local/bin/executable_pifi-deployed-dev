@@ -1,0 +1,4 @@
+#!/bin/sh
+# Herdr splits PIFI_CLI on spaces; quote the deployed entry point here instead.
+set -eu
+exec node "$HOME/Library/Application Support/pifi-app/packages/cli/dist/main.js" "$@"

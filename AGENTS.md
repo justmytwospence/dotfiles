@@ -46,6 +46,7 @@ Before changing this repo or applying its configuration, read `.agents/skills/ch
 | `~/.gemini/antigravity-cli/settings.json` | `private_dot_gemini/antigravity-cli/settings.managed.json`: sparse-persistence merge; managed non-default keys win, `_unset` enforces defaults, `permissions` lists union-merge |
 | `~/.gemini/config/hooks.json` | `private_dot_gemini/config/hooks.managed.json`: named hooks merge; herdr installer copies fold into portable `$HOME` |
 | `~/.pi/agent/settings.json` | `private_dot_pi/private_agent/settings.managed.json`: managed keys win; additional local-path packages survive |
+| `~/.config/pifi-herdr/{default,vo,fieldgoal,pifi-dev}.env` (desk Mac) | `.chezmoitemplates/pifi-herdr-cli.sh` sets only `PIFI_CLI`; the other settings and explicit source-checkout profiles stay machine-local |
 | `~/.pi/agent/pi-plan-mode.json` | Neighboring `pi-plan-mode.managed.json`: **live settings win**; defaults fill missing keys |
 | `~/.config/ttt/settings.json` | `dot_config/ttt/settings.managed.json`: recursive managed-wins merge |
 | `~/.config/zellij/config.kdl` (Macs) | `dot_config/zellij/config.managed.kdl` through `lib/zellij_config.py`: managed top-level settings win, blocks whole; what Zellij's settings screen saves otherwise stays |
