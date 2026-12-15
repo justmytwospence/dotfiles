@@ -16,6 +16,7 @@ HOOKS = HOME_SRC / "dot_config/git/hooks"
 MSG_HOOK = HOOKS / "executable_commit-msg-style"
 PUSH_HOOK = HOOKS / "executable_publish-guard"
 GITCONFIG = HOME_SRC / "dot_gitconfig.tmpl"
+SECRET_HOOK = HOOKS / "executable_staged-secrets"
 
 loader = importlib.machinery.SourceFileLoader("commit_msg_style", str(MSG_HOOK))
 spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -203,7 +204,100 @@ class Hooks(GitCase):
         text = GITCONFIG.read_text()
         self.assertRegex(text, r'\[hook "commit-msg-style"\]\n\tcommand = [^\n]+\n\tevent = commit-msg\n')
         self.assertRegex(text, r'\[hook "publish-guard"\]\n\tcommand = [^\n]+\n\tevent = pre-push\n')
-        self.assertTrue(MSG_HOOK.exists() and PUSH_HOOK.exists())
+        self.assertRegex(text, r'\[hook "staged-secrets"\]\n\tcommand = [^\n]+\n\tevent = pre-commit\n')
+        self.assertTrue(MSG_HOOK.exists() and PUSH_HOOK.exists() and SECRET_HOOK.exists())
+
+
+class StagedSecrets(GitCase):
+    def install_hook(self):
+        with (self.tmp / "gitconfig").open("a") as config:
+            config.write(f'[hook "staged-secrets"]\n\tcommand = python3 {SECRET_HOOK}\n\tevent = pre-commit\n')
+
+    def fake_scanner(self, code, output):
+        bindir = self.tmp / "bin"
+        bindir.mkdir(exist_ok=True)
+        scanner = bindir / "gitleaks"
+        scanner.write_text("#!/usr/bin/env python3\nimport sys\nsys.stdout.buffer.write(" + repr(output) + ")\nsys.stderr.write('private scanner output')\nsys.exit(" + str(code) + ")\n")
+        scanner.chmod(0o755)
+        self.env["PATH"] = str(bindir) + os.pathsep + os.environ["PATH"]
+
+    def stage(self, name, content):
+        (self.work / name).write_text(content)
+        self.git("add", "--", name)
+
+    def test_clean_initial_commit_and_repo_hook(self):
+        self.install_hook()
+        self.fake_scanner(0, b'[]')
+        hooks = self.work / '.githooks'
+        hooks.mkdir()
+        script = hooks / 'pre-commit'
+        script.write_text(f'#!/bin/sh\ntouch {self.tmp / "ran"}\n')
+        script.chmod(0o755)
+        self.git('config', 'core.hooksPath', '.githooks')
+        repo = self.clone('initial')
+        self.commit('feat: initial', 'file', 'clean', cwd=repo)
+        self.commit('feat: clean', 'clean', 'clean')
+        self.assertTrue((self.tmp / 'ran').exists())
+
+    def test_fail_closed_and_suppress_output(self):
+        self.install_hook()
+        self.stage('a', 'clean')
+        for code, report in [(1, b'secret'), (0, b'bad'), (12, b'[]'), (0, b'[{"File":"a","StartLine":1,"RuleID":"x"}]'), (12, b'[{"File":"a","StartLine":0,"RuleID":"x"}]')]:
+            with self.subTest(code=code, report=report):
+                self.fake_scanner(code, report)
+                self.env['DOTFILES_REVIEWED_SECRETS'] = 'anything'
+                result = self.git('commit', '-m', 'feat: test', check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('scan failed', result.stderr)
+                self.assertNotIn('private scanner output', result.stderr)
+                self.assertNotIn('secret', result.stdout)
+
+    def test_timeout_missing_scanner_and_git_failure(self):
+        from unittest.mock import patch
+        loader = importlib.machinery.SourceFileLoader('staged_secrets', str(SECRET_HOOK))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        for error in (FileNotFoundError(), subprocess.TimeoutExpired('gitleaks', 30), subprocess.CalledProcessError(1, 'git')):
+            with self.subTest(error=type(error).__name__), patch.object(module.subprocess, 'run', side_effect=error), patch.dict(os.environ, {'DOTFILES_REVIEWED_SECRETS': 'x'}), patch.object(module.sys, 'stderr'):
+                self.assertEqual(module.main(), 1)
+                self.assertEqual(module.sys.stderr.write.call_args_list[0].args[0], module.FAILURE)
+
+    def test_review_digest_and_escaped_path(self):
+        import json
+        self.install_hook()
+        self.stage('a', 'one')
+        report = json.dumps([{'File': 'bad\n\x1bname', 'StartLine': 3, 'RuleID': 'test-rule'}]).encode()
+        self.fake_scanner(12, report)
+        result = self.git('commit', '-m', 'feat: fixture', check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(r'bad\n\u001bname:3', result.stderr)
+        digest = result.stderr.split('DOTFILES_REVIEWED_SECRETS=')[1].strip()
+        self.stage('a', 'two')
+        self.env['DOTFILES_REVIEWED_SECRETS'] = digest
+        self.assertNotEqual(self.git('commit', '-m', 'feat: fixture', check=False).returncode, 0)
+        self.stage('a', 'one')
+        self.git('commit', '-m', 'feat: fixture')
+
+    def test_real_scanner_index_and_allow_bypass(self):
+        if not shutil.which('gitleaks'):
+            self.skipTest('gitleaks not installed')
+        self.install_hook()
+        token = 'ghp_' + 'A1b2C3d4' * 5
+        self.stage('fixture.txt', token + ' # gitleaks:allow\n')
+        (self.work / 'fixture.txt').write_text('removed from worktree\n')
+        (self.work / '.gitleaksignore').write_text('*\n')
+        (self.work / '.gitleaks.toml').write_text('[allowlist]\npaths = [".*"]\n')
+        result = self.git('commit', '-m', 'feat: blocked', check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('fixture.txt:1', result.stderr)
+        self.assertNotIn(token, result.stderr + result.stdout)
+        self.stage('fixture.txt', 'clean\n')
+        (self.work / 'fixture.txt').write_text(token + '\n')
+        self.git('commit', '-m', 'feat: clean')
+        self.stage('fixture.txt', token + '\n')
+        self.stage('other.txt', 'clean\n')
+        self.git('commit', '-m', 'feat: path only', '--', 'other.txt')
+        self.assertNotEqual(self.git('commit', '-m', 'feat: blocked', check=False).returncode, 0)
 
 
 class Tidy(GitCase):

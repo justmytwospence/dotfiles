@@ -153,6 +153,12 @@ Without the key the file is skipped (the Macs and the NUC use it; the
 fleet hubs keep their own secret stores). Edit with
 `chezmoi edit ~/.config/dotfiles/secrets.env`.
 
+### Staged secret check
+
+The global `staged-secrets` pre-commit hook runs Gitleaks against the Git index with default rules, including for path-only commits. It blocks findings and fails closed if the scanner or Git fails; install Gitleaks to commit. It prints paths, line numbers and rule IDs, never matched values. Repository allow rules and inline allow comments do not disable this check. Repository hooks still run separately.
+
+For a reviewed synthetic fixture only, an explicitly authorized user may prefix a single commit with the `DOTFILES_REVIEWED_SECRETS=<digest>` printed by the hook. The digest binds the exception to the staged delta, not to an identity or authentication; agents must not use it without explicit user direction for that finding. Later hooks can still modify the index, so review their behavior too. This is not a substitute for keeping credentials out of Git.
+
 ## Local overrides
 
 Untracked, sourced or included after the managed files: `~/.zshenv.local`,
