@@ -283,7 +283,11 @@ class PiConfigFiles(unittest.TestCase):
 
     def test_todo_config_preserves_the_personal_collapse_key(self):
         config = json.loads((AGENT / "pi-todo.json").read_text())
-        self.assertEqual(config["collapseKey"], "ctrl+shift+t")
+        self.assertEqual(config["collapseKey"], "ctrl+t")
+
+    def test_footer_steps_effort_on_ctrl_arrows(self):
+        config = json.loads((AGENT / "pi-status-footer.json").read_text())
+        self.assertEqual(config["effortKeys"], {"up": "ctrl+right", "down": "ctrl+left"})
 
     def test_keybindings_select_model_on_alt_p_with_cycling_off(self):
         keys = json.loads((AGENT / "keybindings.json").read_text())
@@ -293,9 +297,12 @@ class PiConfigFiles(unittest.TestCase):
         # Ctrl+D is navigation, never an empty-editor process exit (even without Vim).
         self.assertEqual(keys["app.exit"], [])
         # The other assignments stay as they were.
-        # Effort cycles on ctrl+t (opencode's variant key); ctrl+o expands thinking, and
+        # ctrl+t is pi-todo's panel toggle and the footer steps effort on ctrl+left/right,
+        # so effort has no cycle key and the arrows leave word motion and tree folding to alt.
         # ctrl+y is tool-gate's approvals toggle, so Pi's yank gives it up.
-        self.assertEqual(keys["app.thinking.cycle"], "ctrl+t")
+        self.assertEqual(keys["app.thinking.cycle"], [])
+        for action in ("tui.editor.cursorWordLeft", "tui.editor.cursorWordRight", "app.tree.foldOrUp", "app.tree.unfoldOrDown"):
+            self.assertFalse({"ctrl+left", "ctrl+right"} & set(keys[action]), action)
         self.assertEqual(keys["app.thinking.toggle"], [])
         self.assertEqual(keys["tui.editor.yank"], [])
         self.assertEqual(keys["tui.editor.historyPrevious"], "ctrl+p")

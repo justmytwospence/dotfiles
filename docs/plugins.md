@@ -180,7 +180,11 @@ dependencies:
 
 `pi-vim`, `pi-stash`, `pi-sticky-last-prompt`, `pi-cc-render` and `pi-todo` are suite
 components, not npm packages. pi-todo reads `~/.pi/agent/pi-todo.json`
-(`collapseKey: "ctrl+shift+t"`) and falls back to an rpiv-todo configuration.
+(`collapseKey: "ctrl+t"`; `app.thinking.cycle` gives ctrl+t up) and falls back to an rpiv-todo configuration.
+pi-status-footer reads `~/.pi/agent/pi-status-footer.json` (`effortKeys`: ctrl+right
+raises reasoning effort, ctrl+left lowers it; keybindings.json moves word motion and
+tree folding to alt+left/right, and macos-defaults turns off Mission Control's
+ctrl+arrow Spaces shortcuts, so the keys reach Pi).
 pi-pressure reads `~/.pi/agent/pi-pressure.json`, deployed on the Macs only
 (`enabled: false`: menu bar apps cover local load there, and `/pressure show`
 still works); remote hosts keep the automatic row.

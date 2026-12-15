@@ -79,6 +79,21 @@ EOF
         echo "macos-defaults: could not set Reduce motion; enable it in Accessibility > Display" >&2
     fi
 
+    # Mission Control's ctrl+left/right ("Move left/right a space", ids 79-82) off: Pi steps
+    # reasoning effort on those keys (pi-status-footer.json). activateSettings applies it now.
+    local hotkeys id off=() dict='<dict><key>enabled</key><false/></dict>'
+    hotkeys=$(defaults export com.apple.symbolichotkeys - 2>/dev/null | plutil -convert json -o - - 2>/dev/null) || hotkeys=
+    for id in 79 80 81 82; do
+        printf '%s' "$hotkeys" | /usr/bin/python3 -c 'import json,sys; d=json.load(sys.stdin)["AppleSymbolicHotKeys"].get(sys.argv[1]) or {}; sys.exit(0 if d.get("enabled") is False else 1)' "$id" 2>/dev/null || off+=("$id")
+    done
+    if ((${#off[@]})); then
+        step "symbolic hotkeys ${off[*]} (Spaces on ctrl+arrows) off"
+        for id in "${off[@]}"; do
+            defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add "$id" "$dict" || rc=1
+        done
+        "${ACTIVATE_SETTINGS:-/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings}" -u 2>/dev/null || true
+    fi
+
     # ${a[@]+...}: macOS /bin/bash 3.2 treats an empty array as unset under set -u.
     for domain in ${defaults_changed[@]+"${defaults_changed[@]}"}; do
         case $domain in

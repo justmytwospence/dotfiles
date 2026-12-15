@@ -1848,12 +1848,29 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
                 values[key] = {"true": "1", "false": "0"}.get(value, value) if kind == "-bool" else value
         values.update(reduceMotion="1", ReduceMotionEnabled="1")
         (self.base / "values").write_text("".join("%s %s\n" % kv for kv in values.items()))
+        off = "".join("<key>%d</key><dict><key>enabled</key><false/></dict>" % i for i in (79, 80, 81, 82))
+        (self.base / "hotkeys.plist").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>AppleSymbolicHotKeys</key>'
+            "<dict>%s</dict></dict></plist>" % off)
         mock = ('defaults() { if [ "$1" = read ]; then awk -v k="$3" \'$1 == k { print $2; f = 1 } END { exit !f }\' %s; '
-                'else echo "write $*"; fi; }; killall() { echo "killall $*"; }' % (self.base / "values"))
+                'elif [ "$1" = export ]; then cat %s; '
+                'else echo "write $*"; fi; }; killall() { echo "killall $*"; }' % (self.base / "values", self.base / "hotkeys.plist"))
         helper = script[script.index("defaults_changed=()"):script.index("converge_macos_defaults() {")]
         result = self.section(script, "macos_defaults", mock + "\n" + helper)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "failed=\n", result.stderr)
+        # Spaces on ctrl+arrows still on: the four hotkeys are disabled and settings reloaded.
+        (self.base / "hotkeys.plist").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>AppleSymbolicHotKeys</key>'
+            "<dict><key>79</key><dict><key>enabled</key><true/></dict></dict></dict></plist>")
+        activate = self.base / "activate"
+        activate.write_text('#!/bin/sh\necho "activate $*"\n')
+        activate.chmod(0o755)
+        result = self.section(script, "macos_defaults", "export ACTIVATE_SETTINGS=%s\n" % activate + mock + "\n" + helper)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        writes = [l for l in result.stdout.splitlines() if l.startswith("write")]
+        self.assertEqual([w.split()[5] for w in writes], ["79", "80", "81", "82"], result.stdout)
+        self.assertIn("activate -u", result.stdout)
 
     def nuc_bootstrap(self, installed):
         """The NUC's bootstrap with apt, sudo and the network mocked; returns the sudo calls."""

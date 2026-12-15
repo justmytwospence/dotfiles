@@ -1,5 +1,5 @@
 {
-  "app.thinking.cycle": "ctrl+t",
+  "app.thinking.cycle": [],
   "app.message.followUp": [
     "alt+enter",
     "ctrl+enter"
@@ -33,5 +33,19 @@
     "down",
     "ctrl+j"
   ],
-  "tui.editor.yank": []
+  "tui.editor.yank": [],
+  "tui.editor.cursorWordLeft": [
+    "alt+left",
+    "alt+b"
+  ],
+  "tui.editor.cursorWordRight": [
+    "alt+right",
+    "alt+f"
+  ],
+  "app.tree.foldOrUp": [
+    "alt+left"
+  ],
+  "app.tree.unfoldOrDown": [
+    "alt+right"
+  ]
 }
