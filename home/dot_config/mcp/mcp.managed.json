@@ -111,7 +111,7 @@
       "enabled": false,
       "projects": ".agents/skills/mobile-testing",
       "command": "npx",
-      "args": ["--prefix", "/tmp", "-y", "@mobilenext/mobile-mcp@latest"],
+      "args": ["--prefix", "/tmp", "-y", "@mobilenext/mobile-mcp@1.0.21"],
       "env": {
         "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer"
       },
@@ -124,7 +124,7 @@
         "--prefix",
         "/tmp",
         "-y",
-        "chrome-devtools-mcp@latest",
+        "chrome-devtools-mcp@1.15.0",
         "--autoConnect",
         "--experimentalIncludeAllPages=true",
         "--categoryEmulation=false",

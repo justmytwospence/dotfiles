@@ -32,7 +32,9 @@ reaches all five.
   `home/private_dot_gemini/config/modify_mcp_config.json` merge it into `~/.claude.json` (minus
   context7, which the context7 plugin provides), `~/.codex/config.toml` and
   `~/.gemini/config/mcp_config.json`, leaving
-  every other server and setting alone. Edit mcp.managed.json, `chezmoi apply`. A server
+  every other server and setting alone. The mobile and chrome-live npm packages are pinned in
+  `mcp.managed.json`; update their exact versions deliberately. Edit mcp.managed.json,
+  `chezmoi apply`. A server
   with `"hosts": ["nuc"]` exists only on those machines (chezmoi `.host`): everywhere else
   every harness gets it disabled (Claude Code and Antigravity: omitted), so a server that needs a local
   service or command does not fail on the other machines. A server
