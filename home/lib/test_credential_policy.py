@@ -53,6 +53,7 @@ class CredentialPolicy(unittest.TestCase):
                                                     "execute-template", "--file", str(PI)], text=True)
                 policy = json.loads(rendered)
                 self.assertEqual(policy["permissions"]["deny"], rules[:-2])
+                self.assertIs(policy["redactToolResults"], True)
                 self.assertFalse(policy["persistence"]["userWritable"])
                 self.assertTrue(policy["directories"]["enabled"])
 

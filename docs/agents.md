@@ -199,8 +199,14 @@ including in yolo mode. Its existing credential holds add protection in auto mod
 
 These rules reduce accidental disclosure, not enforce a shell sandbox: shell indirection
 and other commands can still read or disclose credentials. Named environment lookups and
-command-scoped `aac run` remain available. User input, past context, tool-owned files and
-background artifacts are not filtered; do not paste secrets into agent sessions.
+command-scoped `aac run` remain available.
+
+Pi's global `redactToolResults: true` masks recognizable credentials with `[REDACTED]`
+in newly completed tool results, including in yolo. Tool-gate runs before cache-guard's
+classifier and saved output, session persistence and the next model request. This filter
+cannot recognize every secret. It does not cover pasted prompts, tool arguments, streaming
+updates, images, old sessions or files written directly by tools, including background logs.
+Use `aac run` instead of pasting credentials.
 
 Native path syntax differs:
 - Claude uses `Read(~/Projects/NAME/**)`, `permissions.additionalDirectories`
