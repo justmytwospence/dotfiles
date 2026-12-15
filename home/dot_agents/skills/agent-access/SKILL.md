@@ -21,8 +21,8 @@ context.
 
 ## Rules
 
-- Prefer `aac run`. It passes the secret to a child process through environment variables,
-  and nothing is written to stdout, disk or this conversation.
+- Prefer `aac run`. It passes the secret to a child process through environment variables;
+  the child can still log its environment, so trust and scope the command narrowly.
 - Never print, echo, log or write a credential to a file, and never put one in a command line
   (`ps` shows argv). Reference the variable inside the child (`sh -c '... "$PGPASSWORD"'`).
 - Never print a credential you read from a file or `.env` into the conversation; store it with `save:` instead, or `savefield:` for an API key (see below).
@@ -72,6 +72,9 @@ Do not keep a pairing token anywhere after use. With several cached connections,
 ## Run a command with a credential
 
 ```bash
+# Outline, scoped to one trusted command (use --timeout 240 for a first request)
+aac run --timeout 240 --domain "outline | pi · dotfiles | access Outline" --env OUTLINE_API_KEY=password -- ./outline-command
+
 # Map fields to the variables the program reads
 aac run --domain "db.example.com | pi · homelab | open psql" --env PGUSER=username --env PGPASSWORD=password -- psql -h db.example.com
 

@@ -168,6 +168,33 @@ globalThis.fetch = async (url, options) => {
         self.assertEqual(json.loads(result.stdout)["model"], "jev-preview")
         self.assertEqual(json.loads(result.stdout)["answers"]["locate"]["type"], "box")
 
+    def test_literal_auth_precedence_and_environment_fallback(self):
+        self.mock.write_text("""
+globalThis.fetch = async (_url, options) => Response.json({model: options.headers.authorization, answers: {}, usage: {}});
+""")
+        request = {"state": {}, "questions": {"q": {"type": "noul", "instructions": "ok?"}}}
+        self.env["TYPESAFE_API_KEY"] = "env-fixture"
+        auth = self.agent / "auth.json"
+        for value, expected in ((None, "env-fixture"), ({"other": {}}, "env-fixture"), ({"typesafe": {"type": "api_key", "key": "provider-fixture"}}, "provider-fixture")):
+            if value is not None:
+                auth.write_text(json.dumps(value))
+            result = self.run_helper(request)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["model"], f"Bearer {expected}")
+
+    def test_invalid_auth_fails_closed_without_disclosure(self):
+        self.env["TYPESAFE_API_KEY"] = "fallback-fixture"
+        auth = self.agent / "auth.json"
+        for source in ('{bad fixture', '[]', 'null', '{"typesafe":null}', '{"typesafe":{"type":"oauth","key":"fixture"}}', '{"typesafe":{"type":"api_key","key":"!fixture"}}', '{"typesafe":{"type":"api_key","key":"$FIXTURE"}}', '{"typesafe":{"type":"api_key","key":""}}'):
+            auth.write_text(source)
+            result = self.run_helper({})
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, "jev-ask: Cannot use TypeSafe credentials; check /login typesafe.\n")
+        auth.unlink()
+        auth.mkdir()
+        self.assertIn("Cannot use TypeSafe credentials", self.run_helper({}).stderr)
+
     def test_help_is_offline_and_documents_the_billing_boundary(self):
         result = self.run_helper(args=("--help",))
         self.assertEqual(result.returncode, 0)

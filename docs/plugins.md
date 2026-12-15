@@ -158,7 +158,8 @@ publish by updating the suite spec; sessions then reload themselves). Reference:
   `~/Projects/pi-plugins`, through its unified runner `npm run -s eval`: the picker
   is built from the runner's target list, so new targets appear without a change
   here; a free dry run, a confirmation naming the estimated spend on
-  the TypeSafe account, the live run in the background, then the change against the
+  configured System 1 providers (including fallbacks; the runner skips when none is configured),
+  the live run in the background, then the change against the
   previous recorded run; `/eval last` shows stored results, `/eval <id|package|all>`
   skips the picker; inert where the checkout is
   absent, such as the NUC).

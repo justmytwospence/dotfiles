@@ -35,7 +35,7 @@
 //   there is no "not found", so pair it with a noul. https://docs.typesafe.ai/go/box
 // - `"long_context": true`: lift the production context limit (less reliable).
 //
-// Jev needs TYPESAFE_API_KEY. Decisions needs pi-system1 and /login system1-openai or
+// Jev uses /login typesafe or, when absent, TYPESAFE_API_KEY. Decisions needs pi-system1 and /login system1-openai or
 // SYSTEM1_OPENAI_API_KEY, using the organization linked to claimed Pro API credits.
 // No purchased balance, auto-recharge or paid continuation may be enabled for credits-only use.
 // Pi cannot verify the billing source. Box/assets/long_context/model overrides require a
@@ -92,6 +92,31 @@ async function system1Route() {
       waterfall.some(backend => !["jev", "openai-decisions"].includes(backend)) ||
       new Set(waterfall).size !== waterfall.length) invalid();
   return { waterfall, dir };
+}
+
+async function jevKey(dir) {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const invalid = () => fail("Cannot use TypeSafe credentials; check /login typesafe.");
+  let source;
+  try { source = readFileSync(join(dir, "auth.json"), "utf8"); }
+  catch (error) {
+    if (error?.code !== "ENOENT") invalid();
+  }
+  if (source !== undefined) {
+    let auth;
+    try { auth = JSON.parse(source); } catch { invalid(); }
+    if (!auth || typeof auth !== "object" || Array.isArray(auth)) invalid();
+    if (Object.hasOwn(auth, "typesafe")) {
+      const entry = auth.typesafe;
+      if (!entry || typeof entry !== "object" || Array.isArray(entry) || entry.type !== "api_key" ||
+          typeof entry.key !== "string" || !entry.key.trim() || /^[!$]/u.test(entry.key.trim())) invalid();
+      return entry.key.trim();
+    }
+  }
+  const key = process.env.TYPESAFE_API_KEY?.trim();
+  if (!key) fail("TYPESAFE_API_KEY is not set; use /login typesafe.");
+  return key;
 }
 
 async function askWaterfall(dir) {
@@ -195,7 +220,7 @@ async function ask({ body, headers }, apiKey) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
       continue;
     }
-    const hint = response.status === 401 ? " (check TYPESAFE_API_KEY)" : "";
+    const hint = response.status === 401 ? " (check /login typesafe)" : "";
     fail(`HTTP ${response.status}${hint}: ${text.slice(0, 2_000)}`);
   }
 }
@@ -210,8 +235,7 @@ async function main() {
   if (args.length > 0) fail("takes no arguments; pass the request as JSON on stdin (see jev-ask --help)", 2);
   const route = await system1Route();
   if (route.waterfall.length !== 1 || route.waterfall[0] !== "jev") return askWaterfall(route.dir);
-  const apiKey = process.env.TYPESAFE_API_KEY?.trim();
-  if (!apiKey) fail("TYPESAFE_API_KEY is not set");
+  const apiKey = await jevKey(route.dir);
   let request;
   try {
     request = JSON.parse(await readStdin());

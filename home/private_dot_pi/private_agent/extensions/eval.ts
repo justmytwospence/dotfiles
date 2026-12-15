@@ -5,7 +5,7 @@
 // calling Jev; only "Run it" starts the live run (`EVAL_COMPARE=1 EVAL_SEED=<confirmed> npm run -s eval
 // -- <ids> --json`, in the background, the runner's own report in a temp log). When it ends, the report
 // and the change against the previous recorded run (`--last --json`) are posted to the session. Live
-// runs bill the TypeSafe account (TYPESAFE_API_KEY), not the Claude or Codex subscriptions. Inert where
+// runs can bill configured System 1 providers, including fallbacks. Inert where
 // the checkout does not exist (the NUC): the command says so and does nothing. Self-contained: node
 // builtins only.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
@@ -190,17 +190,14 @@ export default function (pi: ExtensionAPI) {
       }
       const broken = Object.entries(plan.targets).filter(([, t]) => t.error);
       if (broken.length) return say(`dry run failed for ${broken.map(([id, t]) => `${id}: ${t.error}`).join("; ")}`, "error");
-      const keyMissing = !process.env.TYPESAFE_API_KEY?.trim();
       const question = [
         `Eval ${label}: ${selected.length} target${selected.length === 1 ? "" : "s"}, seed ${plan.seed ?? "none (no sessions sampled)"}, ${plan.sessions.length} sessions, ${plan.totalCalls} paid Jev calls in total.`,
         ...Object.entries(plan.targets).map(([id, t]) => `  ${id} (${t.kind}): ${t.calls ?? 0} calls${t.notes ? `, ${t.notes}` : ""}`),
         `Estimated spend (an estimate; ${plan.estimate.note}): ${usd(plan.estimate.usd.low)} to ${usd(plan.estimate.usd.high)}.`,
-        "This bills the TypeSafe account (TYPESAFE_API_KEY), not the Claude or Codex subscriptions.",
-        keyMissing ? "TYPESAFE_API_KEY is NOT set in pi's environment, so the evals would skip themselves." : "TYPESAFE_API_KEY is set.",
+        "Live evals can bill the configured System 1 providers, including fallbacks. The runner skips when none is configured.",
         "The run is in the background; ending this pi session may kill it.",
       ].join("\n");
 
-      if (keyMissing) return say(`${question}\nSet TYPESAFE_API_KEY and restart pi to run it.`, "warning");
       if (!ctx.hasUI) return say(`${question}\nNeeds an interactive session to confirm.`, "warning");
       const answer = await ctx.ui.select(question, ["Run it", "Cancel"]);
       if (answer !== "Run it") return say("/eval: cancelled, nothing was spent");
