@@ -2,6 +2,33 @@
 {
   "approvalShortcut": "ctrl+y",
   "persistence": {"userWritable": false},
+  "permissions": {
+    "deny": [
+      "Bash(env)",
+      "Bash(printenv)",
+      "Bash(export -p)",
+      "Bash(declare -x)",
+      "Read(~/.config/dotfiles/secrets.env)",
+      "Read(~/.config/chezmoi/key.txt)",
+      "Read(~/.config/pi-sidebar/bluesky-app-password)",
+      "Read(~/.npmrc)",
+      "Read(~/.zshenv.local)",
+      "Read(~/.pi/agent/auth.json)",
+      "Read(~/.pi/agent/mcp-auth.json)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.codex/auth.json)",
+      "Read(~/.aws/credentials)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/.docker/config.json)",
+      "Read(~/.ssh/github_ed25519)",
+      "Read(~/.ssh/nuc_ed25519)",
+      "Read(~/.ssh/google_compute_engine)",
+      "Read(~/.ssh/reports_publish)",
+      "Read(~/.ssh/agentbox_local)",
+      "Read(~/.ssh/id_ed25519)",
+      "Read(~/.ssh/id_rsa)"
+    ]
+  },
   "directories": {
     "enabled": true,
     "private": {{ .agentDirs.private | toJson }},

@@ -190,6 +190,18 @@ project's file under `~/.pi/agent/projects`. Claude's `settings.local.json`
 stays ignored; shared policy files for the other harnesses must not be globally
 ignored.
 
+Claude's managed permissions deny direct reads of listed credential files, `.env` and
+`.env.local`, and the exact shell commands `env`, `printenv`, `export -p` and
+`declare -x`. Its managed allow list no longer grants broad `env` or `printenv` access;
+unrelated local Claude deny rules survive the settings merge. Pi's managed tool-gate
+denies the same exact dump commands and direct reads of the listed credential files,
+including in yolo mode. Its existing credential holds add protection in auto mode.
+
+These rules reduce accidental disclosure, not enforce a shell sandbox: shell indirection
+and other commands can still read or disclose credentials. Named environment lookups and
+command-scoped `aac run` remain available. User input, past context, tool-owned files and
+background artifacts are not filtered; do not paste secrets into agent sessions.
+
 Native path syntax differs:
 - Claude uses `Read(~/Projects/NAME/**)`, `permissions.additionalDirectories`
   and `sandbox.filesystem.allowWrite` in its shared settings.

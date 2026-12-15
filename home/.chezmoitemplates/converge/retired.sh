@@ -8,6 +8,23 @@
 converge_retired() {
 gone() { echo "retired: $*"; }
 
+# 2026-12-15: the managed Claude merge removes these broad dump-command allows.
+# Verify after target application; never rewrite or print the live settings here.
+if [ -e "$HOME/.claude/settings.json" ]; then
+    python3 -B - "$HOME/.claude/settings.json" <<'PY' || return 1
+import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        settings = json.load(f)
+    allow = settings.get("permissions", {}).get("allow", [])
+    if not isinstance(allow, list) or any(x in allow for x in ("Bash(env:*)", "Bash(printenv:*)")):
+        raise ValueError("stale permissions")
+except (OSError, ValueError, TypeError, AttributeError):
+    print("retired: cannot verify Claude dump-command allows are absent", file=sys.stderr)
+    sys.exit(1)
+PY
+fi
+
 {{- if hasPrefix "mac-" .host }}
 {{ includeTemplate ".chezmoitemplates/converge/mac-uv-verify.sh" . }}
 # 2026-12-13: HerdrMenu is retired, not Herdr itself. Preserve the bundle until

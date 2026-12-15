@@ -126,6 +126,15 @@ def merge_agent_settings(live, managed):
     if "hooks" in managed or "hooks" in live:
         managed = dict(managed, hooks=merge_hooks(live.get("hooks", {}), managed.get("hooks", {})))
     merged = deep_merge(live, managed, replace=REPLACE)
+    # Claude owns its allow list, but local deny rules must remain effective.
+    managed_permissions = managed.get("permissions")
+    live_permissions = live.get("permissions")
+    if isinstance(managed_permissions, dict) and isinstance(managed_permissions.get("deny"), list):
+        live_deny = live_permissions.get("deny", []) if isinstance(live_permissions, dict) else []
+        if not isinstance(live_deny, list):
+            live_deny = []
+        merged["permissions"]["deny"] = list(dict.fromkeys(
+            rule for rule in managed_permissions["deny"] + live_deny if isinstance(rule, str)))
     # Claude Code's structured `voice` object replaces the legacy `voiceEnabled` alias.
     if "voice" in managed:
         merged.pop("voiceEnabled", None)
