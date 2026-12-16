@@ -1,4 +1,5 @@
 """Bootstrap/converge rendering and archive deployment tests; temporary homes only."""
+import difflib
 import hashlib
 import io
 import json
@@ -482,9 +483,10 @@ class Deployment(unittest.TestCase):
                                    check=True, capture_output=True)
 
     @staticmethod
-    def ssh_options(config, host, *extra):
+    def ssh_options(config, host, *extra, command=()):
         """`ssh -G` of a fixture config: {key: [values]} (forwards repeat). It never connects."""
-        parsed = subprocess.run(["ssh", "-F", str(config), "-G", *extra, host], text=True, capture_output=True)
+        parsed = subprocess.run(["ssh", "-F", str(config), "-G", *extra, host, *command],
+                                text=True, capture_output=True)
         if parsed.returncode:
             raise AssertionError(parsed.stderr)
         options = {}
@@ -493,56 +495,103 @@ class Deployment(unittest.TestCase):
             options.setdefault(key, []).append(value)
         return options
 
-    @unittest.skipUnless(shutil.which("ssh"), "ssh is not installed")
-    def test_nuc_direct_is_forward_free_and_callers_add_their_own(self):
-        """The managed key stanza ahead of a hand-kept `nuc` with reverse forwards and the
-        Bitwarden agent's catch-all, as ~/.ssh/config reads them: nuc keeps its forwards,
-        nuc-direct has none, and each tool's own -L or -R is the only forward it gets."""
-        managed = (ROOT / self.NUC_SSH).read_text()
-        self.assertNotRegex(managed, r"(?im)^\s*(Local|Remote|Dynamic)Forward|StreamLocalBindUnlink")
-        config = self.base / "ssh_config"
-        config.write_text(managed + "\n" + "\n".join([
+    SSH_MODIFIER = "private_dot_ssh/modify_private_config.tmpl"
+
+    def ssh_modify(self, host, text):
+        self.configure(host)
+        script = self.base / "modify_ssh_config"
+        script.write_text(self.render(self.SSH_MODIFIER, {"chezmoi": {"homeDir": str(self.home)}}))
+        script.chmod(0o755)
+        out = subprocess.run([str(script)], input=text, capture_output=True, text=True,
+                             env=dict(os.environ, HOME=str(self.home)))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def hand_kept_ssh_config(self):
+        notify = "%s/.local/state/claude-notify.sock" % self.home
+        return "\n".join([
             "Host nuc", "  HostName nuc.lan", "  User spencer", "  ServerAliveInterval 15",
-            "  ServerAliveCountMax 6", "  RemoteForward 18339 127.0.0.1:18339",
-            "  RemoteForward 7877 /tmp/claude-notify.sock", "", "Match all",
-            "  IdentityAgent /tmp/bitwarden.sock", ""]))
-        nuc = self.ssh_options(config, "nuc")
-        direct = self.ssh_options(config, "nuc-direct")
-        github = self.ssh_options(config, "github.com")
-        self.assertEqual(len(nuc["remoteforward"]), 2)
-        self.assertEqual(nuc["serveralivecountmax"], ["6"])
-        self.assertEqual(nuc.get("batchmode"), ["no"])
-        for key in ("remoteforward", "localforward", "dynamicforward"):
-            self.assertNotIn(key, direct)
-        for options in (nuc, direct):
-            self.assertEqual(options["identityfile"], ["~/.ssh/nuc_ed25519"])
-            self.assertEqual(options["identityagent"], ["none"])
-            self.assertEqual(options["identitiesonly"], ["yes"])
-            self.assertEqual((options["hostname"], options["user"]), (["nuc.lan"], ["spencer"]))
-        for key, expected in {
+            "  ServerAliveCountMax 6", "    RemoteForward 18339 127.0.0.1:18339  ",
+            "    RemoteForward 7877 %s # notify" % notify, "    RemoteForward 9000 127.0.0.1:9000",
+            "    ControlMaster no", "",
+            "Host nuc-mdns", "  HostName nuc.local", "  User spencer",
+            "\tRemoteForward 18339 127.0.0.1:18339", "\tremoteforward 7877 %s" % notify, "",
+            "Host overmatch", "  HostName 192.0.2.1", "  RemoteForward 7877 %s" % notify,
+            "  RemoteForward 18339 127.0.0.1:18339", "",
+            "Match host other", "  RemoteForward 18339 127.0.0.1:18339", ""])
+
+    def test_ssh_config_modifier_drops_only_the_old_nuc_forwards(self):
+        text = self.hand_kept_ssh_config()
+        mac = self.ssh_modify("mac-pro", text)
+        removed = [l[1:] for l in difflib.ndiff(text.splitlines(), mac.splitlines()) if l.startswith("- ")]
+        self.assertEqual([l.split()[1] for l in removed], ["18339", "7877", "18339", "7877"])
+        self.assertEqual(mac.count("Include ~/.ssh/config.d/*"), 1)
+        self.assertIn("RemoteForward 9000 127.0.0.1:9000", mac)
+        self.assertIn("ControlMaster no", mac)
+        self.assertEqual(mac.count("RemoteForward 7877"), 1)  # overmatch keeps its own
+        self.assertEqual(mac.count("RemoteForward 18339"), 2)  # overmatch and the Match block
+        self.assertEqual(self.ssh_modify("mac-pro", mac), mac)  # idempotent
+        self.assertEqual(self.ssh_modify("mac-air", ""), "Include ~/.ssh/config.d/*\n\n\n")
+        nuc = self.ssh_modify("nuc", text)
+        self.assertEqual(nuc, "Include ~/.ssh/config.d/*\n\n" + text.rstrip("\n") + "\n")
+
+    @unittest.skipUnless(shutil.which("ssh"), "ssh is not installed")
+    def test_nuc_forwards_follow_the_session_type(self):
+        """The managed stanza ahead of the hand-kept config, as ~/.ssh/config reads them:
+        a login shell gets the clipboard forward, a command or tunnel none but its own."""
+        probe = subprocess.run(["ssh", "-F", "/dev/null", "-G", "-o", "SessionType=none", "x"],
+                               capture_output=True, text=True)
+        if probe.returncode:
+            self.skipTest("this OpenSSH has no SessionType (the managed stanza is Mac-only)")
+        managed = (ROOT / self.NUC_SSH).read_text()
+        self.assertNotRegex(managed, r"(?im)^\s*(LocalForward|DynamicForward|StreamLocalBindUnlink)")
+        self.assertNotRegex(managed, r"(?im)^\s*Host\s+nuc-direct")
+        config = self.base / "ssh_config"
+        hand_kept = self.ssh_modify("mac-pro", self.hand_kept_ssh_config())
+        config.write_text(hand_kept.replace("Include ~/.ssh/config.d/*", managed, 1)
+                          + "\nMatch all\n  IdentityAgent /tmp/bitwarden.sock\n")
+        clipboard = ["18339 [127.0.0.1]:18339"]
+        for host in ("nuc", "nuc-mdns"):
+            shell = self.ssh_options(config, host)
+            self.assertEqual(shell.get("remoteforward"), clipboard + ["9000 [127.0.0.1]:9000"] * (host == "nuc"), host)
+            self.assertEqual(shell["batchmode"], ["no"])
+            self.assertEqual(shell["identityfile"], ["~/.ssh/nuc_ed25519"])
+            self.assertEqual(shell["identityagent"], ["none"])
+        self.assertEqual(self.ssh_options(config, "nuc")["serveralivecountmax"], ["6"])
+        automation = {
             "batchmode": "yes", "stricthostkeychecking": "true", "controlmaster": "false",
             "exitonforwardfailure": "yes", "connecttimeout": "10", "serveraliveinterval": "15",
-            "serveralivecountmax": "3", "streamlocalbindmask": "0177", "streamlocalbindunlink": "no",
-        }.items():
-            self.assertEqual(direct[key], [expected], key)
-        self.assertNotIn("controlpath", direct)
-        self.assertEqual(github["identityfile"], ["~/.ssh/github_ed25519"])
-        self.assertEqual(github.get("batchmode"), ["no"])
-        self.assertNotIn("exitonforwardfailure", {k for k, v in github.items() if v == ["yes"]})
-        # Rex's tunnel: one local socket forward, and only it unlinks a stale socket.
+            "serveralivecountmax": "3", "streamlocalbindmask": "0177",
+        }
+        sessions = {
+            "command": (("spencer@nuc",), ("id",)), "shoulder resolve": (("-T", "nuc"), ("resolve",)),
+            "tty command": (("-tt", "nuc"), ("herdr",)), "tunnel": (("-NT", "nuc"), ()),
+        }
+        for name, (args, command) in sessions.items():
+            options = self.ssh_options(config, args[-1], *args[:-1], command=command)
+            # The hand-kept 9000 stays on every session of that stanza; nothing else does.
+            self.assertEqual(options.get("remoteforward"), ["9000 [127.0.0.1]:9000"], name)
+            self.assertNotIn("localforward", options, name)
+            for key, expected in automation.items():
+                self.assertEqual(options[key], [expected], (name, key))
+            self.assertEqual(options["streamlocalbindunlink"], ["no"], name)
         local, remote = "/tmp/Rex home & fixtures/nuc.sock", "/run/user/1000/rex/server.sock"
-        rex = self.ssh_options(config, "nuc-direct", "-o", "StreamLocalBindUnlink=yes", "-L", local + ":" + remote)
+        rex = self.ssh_options(config, "nuc", "-NT", "-o", "StreamLocalBindUnlink=yes", "-L", local + ":" + remote)
         self.assertEqual(rex["localforward"], [local + " " + remote])
-        self.assertNotIn("remoteforward", rex)
         self.assertEqual(rex["streamlocalbindunlink"], ["yes"])
-        # agent-shoulder's share: one reverse socket forward to the share's loopback port.
+        self.assertNotIn(clipboard[0], rex.get("remoteforward", []))
         share = "/home/spencer/.cache/agent-shoulder/%s/s.sock" % ("a" * 32)
-        shoulder = self.ssh_options(config, "nuc-direct", "-R", share + ":127.0.0.1:4321")
-        self.assertEqual(len(shoulder["remoteforward"]), 1)
-        self.assertTrue(shoulder["remoteforward"][0].startswith(share + " "), shoulder["remoteforward"])
-        self.assertTrue(shoulder["remoteforward"][0].endswith(":4321"), shoulder["remoteforward"])
-        self.assertNotIn("localforward", shoulder)
-        self.assertEqual(shoulder["streamlocalbindunlink"], ["no"])
+        shoulder = self.ssh_options(config, "nuc", "-T", "-R", share + ":127.0.0.1:4321", command=("receive",))
+        forwards = [f for f in shoulder["remoteforward"] if not f.startswith("9000 ")]
+        self.assertEqual(len(forwards), 1)
+        self.assertTrue(forwards[0].startswith(share + " ") and forwards[0].endswith(":4321"), forwards)
+        self.assertEqual(shoulder["exitonforwardfailure"], ["yes"])
+        github = self.ssh_options(config, "github.com")
+        self.assertEqual(github["identityfile"], ["~/.ssh/github_ed25519"])
+        self.assertEqual(github["batchmode"], ["no"])
+        other = self.ssh_options(config, "overmatch")
+        self.assertEqual(len(other["remoteforward"]), 2)
+        self.assertEqual(other["batchmode"], ["no"])
 
     def test_retired_per_tool_nuc_aliases(self):
         remove = (ROOT / ".chezmoiremove").read_text().splitlines()
@@ -576,7 +625,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual((self.home / "ssh-args").read_text().splitlines(), [
             "-NT", "-o", "StreamLocalBindUnlink=yes",
             "-L", "%s/%s:%s" % (self.home, data["localSocket"], data["nuc"]["remoteSocket"]),
-            "nuc-direct"])
+            "nuc"])
         self.assertEqual(int((self.home / "ssh-umask").read_text().strip(), 8), 0o077)
         self.assertNotIn("StrictHostKeyChecking", wrapper)
 

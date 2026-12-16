@@ -5,7 +5,7 @@ umask 077
 directory="$HOME/{{ dir .rex.localSocket }}"
 mkdir -p "$directory"
 chmod 700 "$directory"
-# nuc-direct (~/.ssh/config.d/00-plain-keys) carries no forwards; this tunnel adds its own,
-# and only it may unlink a stale local socket.
+# A tunnel to `nuc` gets no forwards but the one it asks for (~/.ssh/config.d/00-plain-keys);
+# only it may unlink a stale local socket.
 exec /usr/bin/ssh -NT -o StreamLocalBindUnlink=yes \
-    -L "$HOME/{{ .rex.localSocket }}:{{ .rex.nuc.remoteSocket }}" nuc-direct
+    -L "$HOME/{{ .rex.localSocket }}:{{ .rex.nuc.remoteSocket }}" nuc

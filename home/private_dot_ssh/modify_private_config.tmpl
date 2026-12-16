@@ -1,0 +1,29 @@
+#!/bin/sh
+# Keeps the hand-kept ~/.ssh/config and only makes sure it reads ~/.ssh/config.d/*,
+# where the managed entries live (NUC and Macs, .chezmoiignore).
+{{- if hasPrefix "mac-" .host }}
+# 2026-12-16: the NUC's forwards follow the session now (00-plain-keys forwards cc-clip for
+# login shells only), and claude-notify is retired (converge/retired.sh). Drop exactly the
+# old unconditional lines from the `nuc` and `nuc-mdns` stanzas; everything else stays.
+current=$(awk -v notify={{ joinPath .chezmoi.homeDir ".local/state/claude-notify.sock" | quote }} '
+    function directive(line) { sub(/[ \t]*#.*/, "", line); sub(/[ \t]+$/, "", line); return line }
+    {
+        line = directive($0)
+        n = split(line, f, /[ \t]+/)
+        if (f[1] == "") { for (i = 1; i < n; i++) f[i] = f[i + 1]; n-- }
+        key = tolower(f[1])
+        if (key == "host" || key == "match") {
+            nuc = (key == "host" && n == 2 && (tolower(f[2]) == "nuc" || tolower(f[2]) == "nuc-mdns"))
+        } else if (nuc && key == "remoteforward" && n == 3 &&
+                   ((f[2] == "18339" && f[3] == "127.0.0.1:18339") || (f[2] == "7877" && f[3] == notify))) {
+            next
+        }
+        print
+    }')
+{{- else }}
+current=$(cat)
+{{- end }}
+case "$current" in
+    *"Include ~/.ssh/config.d/*"*) printf '%s\n' "$current" ;;
+    *) printf 'Include ~/.ssh/config.d/*\n\n%s\n' "$current" ;;
+esac

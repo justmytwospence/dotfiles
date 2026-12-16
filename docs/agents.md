@@ -143,13 +143,21 @@ reaches all five.
 
 ## SSH to the NUC
 
-Two connections, one key (`home/private_dot_ssh/private_config.d/private_00-plain-keys`,
-Macs): the hand-kept `nuc` in `~/.ssh/config` is for people, with its reverse forwards
-(cc-clip, claude-notify) and longer keepalive; `nuc-direct` is for scripts and tunnels:
-the same host and key with no configured forwards, batch mode, strict host keys, no
-connection sharing and `ExitOnForwardFailure`. A tool that needs a forward asks for it on
-its own command line (`rex-nuc-tunnel`'s `-L`, `agent-shoulder share`'s `-R`); a new tool
-does the same, never another Host alias.
+One name, `nuc`, for everything (host and user in the hand-kept `~/.ssh/config`, key and
+session policy in `home/private_dot_ssh/private_config.d/private_00-plain-keys`, Macs).
+Forwards follow the session type, not the alias:
+
+- A login shell (`ssh nuc`, Raycast's NUC shell) forwards the Mac clipboard for cc-clip
+  (18339). Only one shell at a time can hold that port.
+- A command or tunnel (`ssh nuc <cmd>`, `ssh -t nuc herdr`, `ssh -N`, `bin/land`'s sync)
+  gets no configured forwards, never prompts, never shares a connection and fails when a
+  forward it asked for cannot open.
+- A tool that needs a forward asks for it on its own command line (`rex-nuc-tunnel`'s `-L`,
+  `agent-shoulder share`'s `-R`); a new tool does the same, never another Host alias.
+
+`modify_private_config.tmpl` removes the old unconditional forwards (cc-clip and the
+retired claude-notify) from the hand-kept `nuc` and `nuc-mdns` stanzas and leaves the rest
+of that file alone.
 
 ## Browsers
 
@@ -185,7 +193,7 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
 - **NUC:** `agent-shoulder pair` on the NUC records a single-use request (10 minutes) and
   prints `agent-shoulder share <id>` for the user to run on a Mac. The Mac asks the NUC
   for the project (`resolve`), starts the share like `start`, then opens
-  `ssh -T -R <socket>:127.0.0.1:<port> nuc-direct '~/.local/bin/agent-shoulder receive <id>'`
+  `ssh -T -R <socket>:127.0.0.1:<port> nuc '~/.local/bin/agent-shoulder receive <id>'`
   and sends the share code over stdin. The forwarded socket lives in the request's private
   directory on the NUC; only the agent listener is forwarded, never shoulder's control
   socket. The user's Ctrl-C in `share`, `agent-shoulder stop <id>` on the NUC, or the pair

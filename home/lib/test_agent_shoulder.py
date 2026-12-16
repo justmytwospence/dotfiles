@@ -280,11 +280,11 @@ class Validation(Base):
     def test_argv_and_environment(self):
         sid = "c" * 32
         self.assertEqual(AS.shoulder_argv(sid)[1:], ["browser", "-y", "-t", "localhost", "-tabs", "new", "-name", "agent-cccccccccccc"])
-        # Transport policy lives in nuc-direct (~/.ssh/config.d/00-plain-keys); a share adds only its forward.
+        # Commands to `nuc` get no configured forwards (~/.ssh/config.d/00-plain-keys); a share adds only its own.
         self.assertEqual(AS.ssh_receive_argv("/home/s/.cache/agent-shoulder/%s/s.sock" % sid, 4321, sid), [
-            "ssh", "-T", "-R", "/home/s/.cache/agent-shoulder/%s/s.sock:127.0.0.1:4321" % sid, "nuc-direct",
+            "ssh", "-T", "-R", "/home/s/.cache/agent-shoulder/%s/s.sock:127.0.0.1:4321" % sid, "nuc",
             "~/.local/bin/agent-shoulder receive " + sid])
-        self.assertEqual(AS.ssh_resolve_argv(sid), ["ssh", "-T", "nuc-direct", "~/.local/bin/agent-shoulder resolve " + sid])
+        self.assertEqual(AS.ssh_resolve_argv(sid), ["ssh", "-T", "nuc", "~/.local/bin/agent-shoulder resolve " + sid])
         with mock.patch.dict(os.environ, {"SHOULDER_DEBUG": "1", "SHOULDER_CHROME": "/x", "KEEP": "1"}):
             env = AS.shoulder_env("/p")
         self.assertEqual({k: v for k, v in env.items() if k.startswith("SHOULDER")}, {"SHOULDER_CHROME_DIR": "/p"})

@@ -48,7 +48,7 @@ PROJECTS = os.path.join(HOME, "Projects")
 SHOULDER = os.path.join(HOME, ".local", "bin", "shoulder")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 SSH = "ssh"
-NUC_ALIAS = "nuc-direct"  # ~/.ssh/config.d/00-plain-keys: no configured forwards
+NUC_ALIAS = "nuc"  # commands get no configured forwards (~/.ssh/config.d/00-plain-keys)
 NUC_HELPER = "~/.local/bin/agent-shoulder"
 IS_MAC = sys.platform == "darwin"
 
