@@ -91,13 +91,49 @@ Act (each reply says what happened and where the tab is now):
 - `post dialog`: `accept` or `dismiss` an alert, confirm or prompt (`dialog?text=...` fills
   a prompt). While one is open, other calls say so.
 
-## Signing in and other human steps
+## Signing in
 
 Check first: open the site and read the page; the project's profile may already be signed
-in. If a login, 2FA, captcha, passkey or consent needs a human, `post focus` your tab, tell
-the user what to do in that Chrome window (on which Mac, for a NUC session), end your
-turn and wait. Never type passwords or codes, ask for them in chat, copy cookies, or move
-a sign-in to another profile. The sign-in stays in this project's profile on that Mac.
+in. A sign-in is the project's, not yours: every session of this project on that Mac gets
+it. Sign in only to the site the task is about.
+
+**A plain username and password form:** navigate your tab to the site's login page itself
+(`https://<host>/...`, no `?` or `#` part), then, from the session's directory:
+
+```sh
+agent-shoulder login <id> <host> <harness>     # e.g. agent-shoulder login 3f2a... app.example.com pi
+```
+
+Say first in chat what you are asking for (`<host>`, `<harness> · <project>`, why), as the
+agent-access skill requires. The Mac with the browser (this Mac, or the one sharing a NUC
+session) opens that page in a private tab no agent shares, asks the user for the Bitwarden
+login of exactly `<host>` (Touch ID; an earlier "allow for a while" may skip it), checks the
+item's URI is that same origin and submits the one plain form there. You never get the
+credential; it prints one status and waits up to five minutes:
+
+- `submitted`: the form was sent once. Read the site again (navigate, reload) to see whether
+  you are signed in. If it wants a code, a passkey or a captcha, ask the user to finish in
+  the project's Chrome window. Never send it again.
+- `manual_required`: Google, a multi-step or unusual form, a code, a passkey or a captcha.
+  Ask the user to sign in by hand in that window (the private tab with the form stays open).
+- `not_approved`: declined, timed out, or no single Bitwarden login for that host. Ask the
+  user; do not repeat it.
+- `origin_mismatch`: your tab was not the login page of `<host>`, or the vault item is for
+  another origin. Nothing was filled.
+- `unavailable`, or `Login outcome unknown`: check the site before anything else; ask the
+  user before trying again.
+
+Only one sign-in runs per session; moving your tab or stopping the session cancels it.
+
+**Google** refuses automated browsers ("This browser or app may not be secure"), even when
+the user types the password themselves in the project's Chrome. Ask the user to run, on the
+Mac with the browser, `agent-shoulder manual <id>`: it asks them to quit the project's
+Chrome and reopens it with no automation, for them to sign in by hand. Your session ends
+with that Chrome; start a new one after they quit the manual one. If Google still refuses,
+stop: use an API with OAuth instead, never a workaround.
+
+Never type passwords or codes with `post type` or `post js`, ask for them in chat, fetch
+them with `aac` yourself, copy cookies, or move a sign-in to another profile.
 
 ## Ground rules
 

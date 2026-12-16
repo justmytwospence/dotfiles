@@ -23,6 +23,8 @@ lib
 
 {{ if not $mac -}}
 # macOS only
+# agent-shoulder's login helper signs a Mac's project Chrome in (docs/agents.md "Browsers")
+.local/libexec/agent-shoulder-login.mjs
 # Pi's pressure row stays automatic on remote hosts; the Macs use menu bar monitors
 .pi/agent/pi-pressure.json
 .Brewfile

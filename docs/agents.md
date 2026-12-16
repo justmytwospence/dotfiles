@@ -207,9 +207,38 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
   sign-ins), never in the personal Chrome; the next session starts it again. A project Chrome started without remote debugging makes
   `start` refuse until it is quit. Stale state goes away on the next `start`, `share` or
   `pair`.
-- **Checks:** `bin/test test_agent_shoulder` (fakes, no browser). `bin/smoke-agent-shoulder`
+- **Sign-ins:** `agent-shoulder login <id> <host> <harness>` signs the project's Chrome in with
+  the user's Bitwarden login, approved with Touch ID, without the agent or the NUC seeing it.
+  The request (`login.req` in the session's private directory; for a NUC session relayed as
+  one JSON line over the share's `ssh -R ... receive` stdio, after the Mac's `hello`) names
+  only the host and the harness. The Mac with the browser checks the agent's current tab is
+  `https://<host>/...` with no query or fragment, then runs
+  `~/.local/libexec/agent-shoulder-login.mjs` under the newest nvm Node with a minimal
+  environment. It opens that page in a fresh tab of the project's Chrome no agent shares,
+  requires one visible same-origin POST form with one empty username or email field, one
+  empty current password and one submit button, and runs
+  `aac-touchid run --env LOGIN_USER=bw://<host>#username` (password and URI likewise; no
+  TOTP, no `--remember`) with itself as the command. That worker checks the item's URI is the
+  page's exact origin, re-attaches to the same document and fills and submits it once in an
+  isolated world (the values are CDP arguments, never source). A tab that asks for nothing
+  more is closed; one that wants a code or a passkey stays in front for the user. The agent
+  gets one status (`submitted`, `manual_required`, `not_approved`, `origin_mismatch`,
+  `unavailable`, `unknown`); one sign-in at a time per project, cancelled when the agent's tab
+  moves, its `login` ends or the session stops. The site gets the password and every session
+  of the project shares the result; anything running as the same user could still reach the
+  debug endpoint, so this keeps secrets out of agents' context, tabs, logs and the NUC, not
+  out of a hostile local process.
+- **Google** refuses Chrome with remote debugging on ("This browser or app may not be
+  secure"), even for a password typed by hand. `agent-shoulder manual <id>` (the user, on the
+  Mac) waits for them to quit the project's Chrome, then reopens it with the same profile and
+  no remote debugging, for a manual sign-in. A share cannot attach to it: they quit it before
+  an agent starts a new session. Google's own hosts are never automated.
+- **Checks:** `bin/test test_agent_shoulder` (fakes, no browser; it also runs
+  `home/lib/test_agent_shoulder_login.mjs` with Node). `bin/smoke-agent-shoulder`
   is live and opt-in: `--binary <download>` before landing a change (local checks with the
-  checkout's helper), `--installed` after landing (adds the NUC round trip). It opens real
+  checkout's helper), `--installed` after landing (adds the NUC round trip), and
+  `--login-fixture` with either (the login helper's real prepare and worker against a
+  loopback form, with a fake approval and synthetic values, plus `manual`). It opens real
   Chrome windows on disposable profiles and removes them.
 - **Pin bump:** take the release's `shoulder_darwin_arm64` and `shoulder_darwin_amd64`
   digests (`gh api repos/boldsoftware/shoulder/releases/tags/<tag> --jq '.assets[]|[.name,.digest]'`),
@@ -219,7 +248,7 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
 
 ## Bitwarden credentials
 
-Agents get vault items one at a time through Bitwarden Agent Access (`aac`, skill `agent-access`). Each Mac runs `aac-touchid` under launchd (`com.justmytwospence.aac-touchid`, pinned in `home/.chezmoidata/aac_touchid.json`); it shows every request as an approval panel naming the agent, the item and the reason, then asks for Touch ID, so no agent can approve its own. The NUC runs only the `aac` client and asks a Mac.
+Agents get vault items one at a time through Bitwarden Agent Access (`aac`, skill `agent-access`). Each Mac runs `aac-touchid` under launchd (`com.justmytwospence.aac-touchid`, pinned in `home/.chezmoidata/aac_touchid.json`); it shows every request as an approval panel naming the agent, the item and the reason, then asks for Touch ID, so no agent can approve its own. The NUC runs only the `aac` client and asks a Mac. Browser sign-ins go through `agent-shoulder login` (Browsers above), which asks for the login on the Mac with the browser, so the credential never reaches the agent or the NUC.
 
 There is no setup step. Each Mac's listener keeps its own `aac` paired, plus the ssh hosts listed for it under `pairSsh` in `home/.chezmoidata/aac_touchid.json` (the NUC, under both Macs); it checks on start and every 30 minutes and re-pairs anything stale. On the NUC, `aac` asks whichever Mac had keyboard or pointer input most recently, since that is where you can touch the sensor; `aac` is a wrapper around the real `aac-bin`. If `bw` is not logged in, the first request's dialog asks for the API key, then the master password. The first request after a restart or 8 idle hours asks for the master password in a native dialog. Only type it into a dialog that follows a request you expected.
 

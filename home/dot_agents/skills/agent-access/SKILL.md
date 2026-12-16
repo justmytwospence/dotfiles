@@ -26,8 +26,11 @@ context.
 - Never print, echo, log or write a credential to a file, and never put one in a command line
   (`ps` shows argv). Reference the variable inside the child (`sh -c '... "$PGPASSWORD"'`).
 - Never print a credential you read from a file or `.env` into the conversation; store it with `save:` instead, or `savefield:` for an API key (see below).
+- To sign a browser in, use `agent-shoulder login <id> <host> <harness>` (shoulder skill): the
+  Mac fills the form after Touch ID and you never see the password. Never fetch a password to
+  type it into a page yourself.
 - Fetch a credential into context (`aac --domain ... --output json`) only when nothing else
-  works, for example typing it into a browser form. Tell the user first. Afterwards load the
+  works. Tell the user first. Afterwards load the
   `scrub-credentials` skill and run `agent-scrub done` once the value is no longer needed.
 - Ask for exactly what the task needs: one domain or item ID, the fields the command uses.
 - Always pass `--domain "<item> | <agent> | <reason>"` (or `--id` the same way). The Mac's

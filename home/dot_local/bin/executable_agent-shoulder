@@ -15,12 +15,22 @@ over SSH. Share codes stay in private state files; agents call the browser with
   agent-shoulder get <id> <endpoint>[?query]
   agent-shoulder post <id> <endpoint>[?query]   (the body comes from stdin)
   agent-shoulder stop <id>
+  agent-shoulder login <id> <host> <harness>   sign the project's Chrome in to host with the
+                                    user's Bitwarden login, approved with Touch ID on the Mac
+  agent-shoulder manual <id>        (Mac, the user) reopen the project's Chrome without
+                                    automation, to sign in by hand (Google refuses automation)
 
 Both `start` and `pair` print `ready <id> <project>` once the tab is shared. This is
 browser-level separation against accidents, not a sandbox against the same Unix user.
+
+`login` never shows the agent a credential: on the Mac sharing the session, a helper
+(~/.local/libexec/agent-shoulder-login.mjs) opens the agent's current page, the login page
+of <host>, in a private tab no agent shares, asks `aac-touchid` for that host's login and
+submits the one plain sign-in form there. The agent and the NUC only get a status.
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import http.client
@@ -56,6 +66,34 @@ PAIR_TTL = 600
 STARTUP_TIMEOUT = 20
 REQUEST_TIMEOUT = 130
 
+LOGIN_HELPER = os.path.join(HOME, ".local", "libexec", "agent-shoulder-login.mjs")
+NODE = None  # the Node that runs LOGIN_HELPER: the newest nvm one (trusted_node)
+POLL = 0.5  # how often a share's supervisor looks for work
+LOGIN_TIMEOUT = 300  # covers aac-touchid's 240 s for the approval
+FRAME_LIMIT = 1024  # one control message between a Mac and the NUC
+LOGIN_STATUSES = ("submitted", "manual_required", "not_approved", "origin_mismatch", "unavailable", "unknown")
+UNKNOWN_LOGIN = "Login outcome unknown; check the site before trying again."
+LOGIN_MESSAGES = {
+    "submitted": "submitted: the sign-in form was sent once, in a private tab of the project's Chrome. "
+                 "Read the site again (a plain navigate or reload) to see whether you are signed in; if it "
+                 "wants a code, a passkey or a captcha, ask the user to finish in that Chrome window. Never "
+                 "send the login again.",
+    "manual_required": "manual_required: this sign-in needs the user (Google, an unsupported or multi-step "
+                       "form, a code, a passkey or a captcha). Ask them to finish it in the project's Chrome "
+                       "window on the Mac.",
+    "not_approved": "not_approved: the user declined, the approval timed out, or Bitwarden has no single "
+                    "login for this host. Do not ask again; ask the user.",
+    "origin_mismatch": "origin_mismatch: your current tab must be the site's login page itself "
+                       "(https://<host>/..., no query or fragment), and the Bitwarden item's URI must be "
+                       "that same origin. Nothing was filled.",
+    "unavailable": "unavailable: the sign-in could not run (another one for this project is in progress, or "
+                   "Chrome, Node or aac-touchid is unavailable on the Mac). Ask the user before trying again.",
+    "unknown": UNKNOWN_LOGIN,
+}
+HARNESS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
+HOST_LABEL_RE = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
+BLOCKED_HOSTS = ("google.com", "gmail.com", "googleusercontent.com", "youtube.com")
+
 SESSION_RE = re.compile(r"[0-9a-f]{32}")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 PROJECT_RE = re.compile(r"project-[A-Za-z0-9][A-Za-z0-9._-]{0,99}|repo-[0-9a-f]{16}|scratch-[0-9a-f]{32}")
@@ -76,6 +114,10 @@ class Fail(Exception):
 
 class Stopped(Exception):
     """A signal asked this process to stop."""
+
+
+class Manual(Fail):
+    """A sign-in only the user can do."""
 
 
 # ---------------------------------------------------------------- private files
@@ -116,20 +158,46 @@ def write_state(directory, data):
     os.replace(tmp, path)
 
 
-def read_state(directory):
-    path = os.path.join(directory, "state.json")
+def read_json(path, limit=65536):
+    """A private JSON object file of this user's, or None when there is none."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
         return None
     if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
-            or stat.S_IMODE(st.st_mode) & 0o077 or st.st_size > 65536):
-        raise Fail("refusing an untrusted state file in %s" % tilde(directory))
+            or stat.S_IMODE(st.st_mode) & 0o077 or st.st_size > limit):
+        raise Fail("refusing an untrusted file %s" % tilde(path))
     with open(path) as f:
         data = json.load(f)
     if not isinstance(data, dict):
-        raise Fail("malformed state in %s" % tilde(directory))
+        raise Fail("malformed %s" % tilde(path))
     return data
+
+
+def read_state(directory):
+    return read_json(os.path.join(directory, "state.json"))
+
+
+def write_json(path, data, exclusive=False):
+    """Write a private JSON file atomically; exclusive: FileExistsError when one is there."""
+    tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    try:
+        if exclusive:
+            os.link(tmp, path)
+        else:
+            os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+
+
+def remove(*paths):
+    for path in paths:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
 
 
 def load(session):
@@ -211,8 +279,15 @@ def check_owner(state):
 
 def devtools_port(profile):
     """The port of the Chrome running on profile with remote debugging, verified, or None."""
+    endpoint = devtools_endpoint(profile)
+    return endpoint and endpoint[0]
+
+
+def devtools_endpoint(profile):
+    """(port, browser WebSocket URL) of the Chrome on profile with remote debugging, verified, or None."""
     try:
-        words = open(os.path.join(profile, "DevToolsActivePort")).read().split()
+        with open(os.path.join(profile, "DevToolsActivePort")) as f:
+            words = f.read().split()
     except OSError:
         return None
     if len(words) < 2 or not words[0].isdigit() or not words[1].startswith("/devtools/browser/"):
@@ -226,9 +301,10 @@ def devtools_port(profile):
         conn.close()
     except (OSError, ValueError, http.client.HTTPException):
         return None
-    if info.get("webSocketDebuggerUrl") != "ws://127.0.0.1:%d%s" % (port, words[1]):
+    ws = "ws://127.0.0.1:%d%s" % (port, words[1])
+    if info.get("webSocketDebuggerUrl") != ws:
         return None
-    return port
+    return port, ws
 
 
 def chrome_pid(profile):
@@ -238,7 +314,11 @@ def chrome_pid(profile):
     except OSError:
         return None
     pid = target.rpartition("-")[2]
-    return int(pid) if pid.isdigit() and alive(int(pid)) else None
+    if not pid.isdigit() or not alive(int(pid)):
+        return None
+    # A Chrome that quit but whose parent has not reaped it yet is gone too.
+    out = subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True)
+    return None if out.stdout.strip().startswith("Z") else int(pid)
 
 
 def owns(pid, profile):
@@ -248,11 +328,21 @@ def owns(pid, profile):
     return args.startswith(CHROME + " ") and (" --user-data-dir=%s " % profile) in args
 
 
+def lock_file(project, suffix):
+    return open(os.path.join(private_dir(os.path.join(state_root(), "locks")), project + suffix), "w")
+
+
+@contextlib.contextmanager
+def project_lock(project):
+    """Starting or reopening project's Chrome, one at a time."""
+    with lock_file(project, ".lock") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def ensure_chrome(profile, project):
     """Reuse the live Chrome on profile, or start one. Returns (port, Popen or None)."""
-    lock_dir = private_dir(os.path.join(state_root(), "locks"))
-    with open(os.path.join(lock_dir, project + ".lock"), "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with project_lock(project):
         pid = chrome_pid(profile)
         if pid is not None:
             if not owns(pid, profile):
@@ -466,12 +556,274 @@ def ignore_signals():
         signal.signal(sig, signal.SIG_IGN)
 
 
+# ---------------------------------------------------------------- login
+
+def check_host(host):
+    """The site to sign in to: an ASCII DNS name of two or more labels; no URL, IP, port,
+    wildcard or punycode. Google's own hosts are the user's to sign in to (Manual)."""
+    bad = Fail("not a host name: give the login page's host, like example.com")
+    if not isinstance(host, str) or not host.isascii() or not 3 <= len(host) <= 253:
+        raise bad
+    h = host.lower()
+    labels = h.split(".")
+    if (len(labels) < 2 or not all(HOST_LABEL_RE.fullmatch(l) for l in labels)
+            or any(l.startswith("xn--") for l in labels) or labels[-1].isdigit()):
+        raise bad
+    if any(h == b or h.endswith("." + b) for b in BLOCKED_HOSTS):
+        raise Manual("Google refuses automated browsers: ask the user to sign in by hand "
+                     "(agent-shoulder manual <id>, on the Mac)")
+    return h
+
+
+def check_harness(harness):
+    if not isinstance(harness, str) or not HARNESS_RE.fullmatch(harness):
+        raise Fail("the harness is a short name like pi or claude")
+    return harness
+
+
+def vet_url(url, host):
+    """The login page: url when it is https://host itself, no port, userinfo, query or fragment."""
+    try:
+        u = urllib.parse.urlsplit(url)
+        port = u.port
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if (u.scheme != "https" or u.hostname != host or port is not None or u.username or u.password
+            or u.query or u.fragment or u.netloc.lower() != host):
+        return None
+    return urllib.parse.urlunsplit(u)
+
+
+def login_request(data):
+    """A login request record, checked: exactly id, host, harness and expires, unexpired."""
+    if not isinstance(data, dict) or set(data) != {"id", "host", "harness", "expires"}:
+        return None
+    if not isinstance(data["id"], str) or not SESSION_RE.fullmatch(data["id"]):
+        return None
+    if not isinstance(data["expires"], (int, float)) or data["expires"] < now():
+        return None
+    try:
+        host = check_host(data["host"])
+        harness = check_harness(data["harness"])
+    except Fail:
+        return None
+    return dict(data, host=host, harness=harness)
+
+
+def trusted_node():
+    """The newest Node 22+ nvm installed (its WebSocket is global), never one on a project's PATH."""
+    if NODE:
+        return NODE
+    root = os.path.join(HOME, ".nvm", "versions", "node")
+    found = []
+    with contextlib.suppress(OSError):
+        for name in os.listdir(root):
+            m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", name)
+            path = os.path.join(root, name, "bin", "node")
+            if m and int(m.group(1)) >= 22 and os.access(path, os.X_OK):
+                found.append((tuple(int(g) for g in m.groups()), path))
+    if not found:
+        raise Fail("no Node 22 or newer under ~/.nvm for the login helper")
+    return max(found)[1]
+
+
+class LoginRunner:
+    """Sign-ins on this Mac for one share: at most one at a time per project (a lock), each run by
+    the private helper, cancelled when its request goes, its agent's tab moves or time runs out."""
+
+    def __init__(self, project, local, source, profile):
+        self.project, self.local, self.source, self.profile = project, local, source, profile
+        self.request = self.proc = self.out = self.lock = self.tab = None
+        self.done = set()  # request ids answered: never run one twice
+        self.deadline = self.checked = 0
+
+    def current_tab(self):
+        """The share's current tab (id, url), from shoulder's own state on this Mac."""
+        try:
+            status, _, body = call(self.local, "GET", "state", timeout=5)
+            info = json.loads(body) if status == 200 else {}
+        except (OSError, ValueError, http.client.HTTPException):
+            return None
+        tabs = [t for t in info.get("tabs") or [] if isinstance(t, dict) and t.get("current")]
+        if len(tabs) != 1 or not isinstance(tabs[0].get("id"), str) or not isinstance(tabs[0].get("url"), str):
+            return None
+        return tabs[0]["id"], tabs[0]["url"]
+
+    def start(self, request):
+        """Start a checked request: None while it runs, or its status when refused at once."""
+        self.done.add(request["id"])
+        if self.project.startswith("scratch-"):
+            return "unavailable"
+        lock = lock_file(self.project, ".login.lock")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            return "unavailable"
+        self.lock = lock
+        tab = self.current_tab()
+        url = tab and vet_url(tab[1], request["host"])
+        if not tab or not url:
+            self.finish()
+            return "origin_mismatch" if tab else "unavailable"
+        endpoint = devtools_endpoint(self.profile)
+        pid = chrome_pid(self.profile)
+        if not endpoint or pid is None or not owns(pid, self.profile):
+            self.finish()
+            return "unavailable"
+        context = {"ws": endpoint[1], "host": request["host"], "url": url, "project": self.project,
+                   "source": self.source, "harness": request["harness"]}
+        try:
+            self.proc = subprocess.Popen([trusted_node(), LOGIN_HELPER, "prepare"], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=HOME,
+                                         env={"HOME": HOME, "PATH": "/usr/bin:/bin"}, start_new_session=True)
+            self.proc.stdin.write(json.dumps(context).encode())
+            self.proc.stdin.close()
+        except (OSError, Fail):
+            self.cancel()
+            return "unavailable"
+        self.out = queue.Queue()
+        lines_of(self.proc.stdout, self.out)
+        self.request, self.tab = request, tab
+        self.deadline = now() + LOGIN_TIMEOUT
+        self.checked = now()
+        return None
+
+    def poll(self):
+        """None while the sign-in runs, else its status (once)."""
+        if self.proc is None:
+            return None
+        if self.proc.poll() is not None:
+            try:
+                word = (self.out.get(timeout=1) or "").strip()
+            except queue.Empty:
+                word = ""
+            self.finish()
+            return word if word in LOGIN_STATUSES else "unknown"
+        if now() > self.deadline:
+            self.cancel()
+            return "unknown"
+        if now() - self.checked >= 2 * POLL:  # once a second in production
+            self.checked = now()
+            if self.current_tab() != self.tab:  # the agent's page moved: it no longer asks for this
+                self.cancel()
+                return "unknown"
+        return None
+
+    def cancel(self):
+        stop_process(self.proc)
+        self.finish()
+
+    def finish(self):
+        self.proc = self.request = self.tab = None
+        if self.lock is not None:
+            self.lock.close()
+            self.lock = None
+
+
+def serve_local_login(directory, login):
+    """A local session's login: requests and answers are files in its private directory."""
+    req_path, res_path = os.path.join(directory, "login.req"), os.path.join(directory, "login.res")
+    try:
+        request = login_request(read_json(req_path, FRAME_LIMIT))
+    except (Fail, ValueError, OSError):
+        request = None
+    if login.request is not None:
+        if not request or request["id"] != login.request["id"]:
+            login.cancel()  # the agent stopped waiting
+            return
+        rid = login.request["id"]
+        status = login.poll()
+    elif request and request["id"] not in login.done:
+        rid = request["id"]
+        status = login.start(request)
+    else:
+        return
+    if status:
+        with contextlib.suppress(OSError):
+            write_json(res_path, {"id": rid, "status": status})
+
+
+def frames_of(stream, inbox):
+    """Read control messages (one JSON object a line, at most FRAME_LIMIT bytes) on a thread.
+    An over-long line or the end of the stream puts None."""
+    def run():
+        while True:
+            raw = stream.readline(FRAME_LIMIT + 1)
+            if not raw or (len(raw) > FRAME_LIMIT and not raw.endswith(b"\n")):
+                break
+            inbox.put(raw.decode(errors="replace").strip())
+        inbox.put(None)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def frame(data):
+    """A control message as bytes, or None for anything but a small JSON object."""
+    try:
+        text = json.dumps(data, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return None
+    return (text + "\n").encode() if len(text) < FRAME_LIMIT else None
+
+
+def parse_frame(line):
+    try:
+        data = json.loads(line)
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("t"), str) else None
+
+
+def send_frame(stream, data):
+    raw = frame(data)
+    if raw is None:
+        return False
+    try:
+        stream.write(raw)
+        stream.flush()
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def serve_remote_login(inbox, tunnel, login):
+    """A NUC session's login: requests come on the tunnel's stdout, answers go to its stdin.
+    False when the NUC broke the protocol (the share then ends)."""
+    while True:
+        try:
+            line = inbox.get_nowait()
+        except queue.Empty:
+            break
+        if line is None:
+            return False
+        msg = parse_frame(line)
+        if msg is None:
+            return False
+        if msg["t"] == "login":
+            request = login_request({k: msg.get(k) for k in ("id", "host", "harness")} | {"expires": now() + 1}) \
+                if set(msg) == {"t", "id", "host", "harness"} else None
+            if request is None or request["id"] in login.done:
+                return False
+            status = "unavailable" if login.request is not None else login.start(request)
+            if status:
+                send_frame(tunnel.stdin, {"t": "result", "id": request["id"], "status": status})
+        elif msg["t"] == "cancel":
+            if login.request is not None and msg.get("id") == login.request["id"]:
+                login.cancel()
+    if login.request is not None:
+        rid = login.request["id"]
+        status = login.poll()
+        if status:
+            send_frame(tunnel.stdin, {"t": "result", "id": rid, "status": status})
+    return True
+
+
 # ---------------------------------------------------------------- Mac: start, share, serve
 
 def serve(project, session, remote=None, cwd=None):
     """Share a new tab of project's Chrome until stopped. remote: the NUC socket path to forward to."""
     directory = session_dir(session, create=True)
-    shoulder = tunnel = chrome = port = None
+    shoulder = tunnel = chrome = port = login = None
     errors = []
     try:
         write_state(directory, {"role": "share" if remote else "local", "status": "starting", "project": project,
@@ -505,23 +857,26 @@ def serve(project, session, remote=None, cwd=None):
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
             tunnel.stdin.write((code + "\n").encode())
             tunnel.stdin.flush()
-            ack = queue.Queue()
-            lines_of(tunnel.stdout, ack)
+            inbox = queue.Queue()
+            frames_of(tunnel.stdout, inbox)
             ssh_errors = []
             tail_of(tunnel.stderr, ssh_errors)
             try:
-                reply = ack.get(timeout=30)
+                reply = inbox.get(timeout=30)
             except queue.Empty:
                 reply = None
             if (reply or "").strip() != "ok":
                 sleep(0.3)
                 raise Fail("the NUC did not accept the share%s" % (": " + redact(" / ".join(ssh_errors), code, port)
                                                                    if ssh_errors else ""))
+            # Tell the NUC this Mac answers login requests (an older Mac never says so).
+            send_frame(tunnel.stdin, {"t": "hello", "v": 1})
             write_state(directory, {"role": "share", "status": "ready", "project": project, "cwd": cwd,
                                     "pid": os.getpid(), "created": now()})
         else:
             write_state(directory, {"role": "local", "status": "ready", "project": project, "cwd": cwd,
                                     "pid": os.getpid(), "created": now(), "port": port, "code": code})
+        login = LoginRunner(project, local, "NUC" if remote else "this Mac", profile)
         print("ready %s %s" % (session, project), flush=True)
         while True:
             if os.path.exists(os.path.join(directory, "stop")):
@@ -532,10 +887,17 @@ def serve(project, session, remote=None, cwd=None):
             if tunnel is not None and tunnel.poll() is not None:
                 print("the connection to the NUC ended", file=sys.stderr)
                 break
-            sleep(0.5)
+            if tunnel is None:
+                serve_local_login(directory, login)
+            elif not serve_remote_login(inbox, tunnel, login):
+                print("the NUC broke the control protocol; the share ends", file=sys.stderr)
+                break
+            sleep(POLL / 2 if login.request is not None else POLL)
         return 0
     finally:
         ignore_signals()
+        if login is not None:
+            login.cancel()
         if tunnel is not None:
             try:
                 tunnel.stdin.close()
@@ -691,10 +1053,11 @@ def read_code(stream, deadline):
     return code if CODE_RE.fullmatch(code) else None
 
 
-def cmd_receive(session, stdin=None):
+def cmd_receive(session, stdin=None, stdout=None):
     if IS_MAC:
         raise Fail("receive runs on the NUC")
     stdin = stdin or sys.stdin
+    stdout = stdout or sys.stdout.buffer
     directory, state = pending(session)
     try:
         os.close(os.open(os.path.join(directory, "claim"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
@@ -715,13 +1078,9 @@ def cmd_receive(session, stdin=None):
         if not wait_shared(active, now() + 10):
             raise Fail("the share is not reachable through the socket")
         write_state(directory, active)
-        print("ok", flush=True)
-        while True:
-            if os.path.exists(os.path.join(directory, "stop")) or not alive(state.get("pid")):
-                break
-            ready, _, _ = select.select([stdin], [], [], 0.5)
-            if ready and not os.read(stdin.fileno(), 256):
-                break
+        stdout.write(b"ok\n")
+        stdout.flush()
+        control(directory, active, stdin, stdout)
         return 0
     finally:
         ignore_signals()
@@ -738,6 +1097,54 @@ def cmd_receive(session, stdin=None):
                 shutil.rmtree(directory, ignore_errors=True)
         except (Fail, ValueError, OSError):
             pass  # pair already removed the request
+
+
+def control(directory, active, stdin, stdout):
+    """The NUC's end of a share's control channel, until EOF, a stop or the pair ending: relay
+    this session's login request to the Mac and its answer back, one at a time."""
+    req_path, res_path = os.path.join(directory, "login.req"), os.path.join(directory, "login.res")
+    buf = b""
+    waiting = None  # the request id the Mac is working on
+    answered = set()
+    while True:
+        if os.path.exists(os.path.join(directory, "stop")) or not alive(active.get("pid")):
+            return
+        try:
+            request = login_request(read_json(req_path, FRAME_LIMIT))
+        except (Fail, ValueError, OSError):
+            request = None
+        if waiting and (not request or request["id"] != waiting):
+            send_frame(stdout, {"t": "cancel", "id": waiting})  # the agent stopped waiting
+            answered.add(waiting)
+            waiting = None
+        elif not waiting and request and request["id"] not in answered and active.get("login"):
+            if not send_frame(stdout, {"t": "login", "id": request["id"], "host": request["host"],
+                                       "harness": request["harness"]}):
+                return
+            waiting = request["id"]
+        ready, _, _ = select.select([stdin], [], [], 0.25)
+        if not ready:
+            continue
+        chunk = os.read(stdin.fileno(), FRAME_LIMIT)
+        if not chunk:
+            return
+        buf += chunk
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            msg = parse_frame(line.decode(errors="replace"))
+            if msg is None:
+                continue
+            if msg["t"] == "hello" and msg.get("v") == 1 and not active.get("login"):
+                active = dict(active, login=True)
+                write_state(directory, active)
+            elif (msg["t"] == "result" and waiting and msg.get("id") == waiting
+                  and msg.get("status") in LOGIN_STATUSES):
+                with contextlib.suppress(OSError):
+                    write_json(res_path, {"id": waiting, "status": msg["status"]})
+                answered.add(waiting)
+                waiting = None
+        if len(buf) > FRAME_LIMIT:
+            return  # not the protocol: end the share
 
 
 # ---------------------------------------------------------------- requests and stop
@@ -806,13 +1213,121 @@ def cmd_stop(session):
     return 0
 
 
+def cmd_login(session, host, harness, out=None, err=None):
+    """Ask the Mac sharing this session to sign its project's Chrome in to host, and wait for the
+    status. One request at a time per session; the request goes when this returns."""
+    out = out or sys.stdout
+    err = err or sys.stderr
+    try:
+        host = check_host(host)
+    except Manual as e:
+        print(LOGIN_MESSAGES["manual_required"], file=out)
+        print("agent-shoulder: %s" % e, file=err)
+        return 1
+    harness = check_harness(harness)
+    directory, state = load(session)
+    if not state:
+        raise Fail("no such session (stopped?)")
+    if state.get("role") == "share":
+        raise Fail("this session belongs to the NUC agent")
+    if state.get("status") not in ("ready", "active"):
+        raise Fail("the session is not ready")
+    check_owner(state)
+    project = state.get("project", "")
+    if project.startswith("scratch-"):
+        raise Fail("signing in needs a project browser: start the session in a project checkout")
+    if state.get("role") == "remote" and not state.get("login"):
+        raise Fail("the Mac sharing this session cannot sign in (update its dotfiles, then share again)")
+    rid = secrets.token_hex(16)
+    req_path, res_path = os.path.join(directory, "login.req"), os.path.join(directory, "login.res")
+    try:
+        write_json(req_path, {"id": rid, "host": host, "harness": harness, "expires": now() + LOGIN_TIMEOUT},
+                   exclusive=True)
+    except FileExistsError:
+        raise Fail("Login already in progress")
+    where = "the Mac sharing this session" if state.get("role") == "remote" else "this Mac"
+    print("Asking to sign %s's Chrome in to %s; approve it with Touch ID on %s." % (project, host, where),
+          file=err, flush=True)
+    status = None
+    try:
+        deadline = now() + LOGIN_TIMEOUT + 10
+        while now() < deadline and os.path.isdir(directory):
+            try:
+                answer = read_json(res_path, FRAME_LIMIT)
+            except (Fail, ValueError, OSError):
+                answer = None
+            if answer and answer.get("id") == rid:
+                status = answer.get("status")
+                break
+            sleep(0.25)
+    finally:
+        remove(req_path, res_path)
+    if status not in LOGIN_STATUSES:
+        print(UNKNOWN_LOGIN, file=out)
+        return 1
+    print(LOGIN_MESSAGES[status], file=out)
+    return 0 if status == "submitted" else 1
+
+
+def live_sessions(project):
+    """Sessions on this Mac using project's Chrome: (id, state)."""
+    root = state_root()
+    found = []
+    for name in os.listdir(root):
+        if not SESSION_RE.fullmatch(name):
+            continue
+        try:
+            state = read_state(os.path.join(root, name))
+        except (Fail, ValueError, OSError):
+            continue
+        if state and state.get("project") == project and state.get("role") in ("local", "share") \
+                and alive(state.get("pid")):
+            found.append((name, state))
+    return found
+
+
+def cmd_manual(session, wait=120):
+    """For the user: reopen session's project Chrome with no remote debugging, so they can sign
+    in by hand where a site refuses automated browsers. Agents need a new session afterwards."""
+    if not IS_MAC:
+        raise Fail("manual runs on the Mac that has the project's Chrome")
+    _, state = load(session)
+    if not state or state.get("role") not in ("local", "share"):
+        raise Fail("no such session on this Mac (stopped?)")
+    project = state.get("project", "")
+    if not PROJECT_RE.fullmatch(project) or project.startswith("scratch-"):
+        raise Fail("a throwaway profile keeps no sign-ins: start the session in a project checkout")
+    others = [name for name, _ in live_sessions(project) if name != session]
+    if others:
+        raise Fail("%d other session(s) use %s's Chrome; stop them first" % (len(others), project))
+    profile = profile_for(project, None)
+    if chrome_pid(profile) is not None:
+        print("Quit %s's Chrome (Cmd-Q in one of its windows, not your personal Chrome); waiting up to %d s."
+              % (project, wait), flush=True)
+        deadline = now() + wait
+        while chrome_pid(profile) is not None and now() < deadline:
+            sleep(0.5)
+    with project_lock(project):
+        if chrome_pid(profile) is not None:
+            raise Fail("%s's Chrome is still running; quit it and run manual again" % project)
+        if not os.path.exists(CHROME):
+            raise Fail("Google Chrome is not installed at %s" % CHROME)
+        subprocess.Popen([CHROME, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
+                          "about:blank"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    print("Opened %s's Chrome without automation: sign in there, then quit it (Cmd-Q) before an agent "
+          "starts a new session in it." % project)
+    return 0
+
+
 def main(argv):
     os.umask(0o077)
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
         return 0
     cmd, args = argv[0], argv[1:]
-    arity = {"start": 0, "pair": 0, "share": 1, "resolve": 1, "receive": 1, "get": 2, "post": 2, "stop": 1}
+    arity = {"start": 0, "pair": 0, "share": 1, "resolve": 1, "receive": 1, "get": 2, "post": 2, "stop": 1,
+             "login": 3, "manual": 1}
     if cmd not in arity or len(args) != arity[cmd]:
         print(__doc__.strip(), file=sys.stderr)
         return 2
@@ -831,6 +1346,10 @@ def main(argv):
             return cmd_receive(args[0])
         if cmd == "stop":
             return cmd_stop(args[0])
+        if cmd == "login":
+            return cmd_login(*args)
+        if cmd == "manual":
+            return cmd_manual(args[0])
         body = sys.stdin.buffer.read() if cmd == "post" and not sys.stdin.isatty() else (b"" if cmd == "post" else None)
         return request(args[0], cmd.upper(), args[1], body)
     except Fail as e:

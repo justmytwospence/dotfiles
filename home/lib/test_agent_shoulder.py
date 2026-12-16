@@ -1,6 +1,7 @@
 """agent-shoulder (dot_local/bin/executable_agent-shoulder): fakes for git layouts, Chrome,
 shoulder and the NUC's socket, temporary homes, no live browser. Live checks are
 bin/smoke-agent-shoulder."""
+import contextlib
 import http.server
 import importlib.machinery
 import importlib.util
@@ -8,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import queue
 import shutil
 import socket
 import socketserver
@@ -46,6 +48,8 @@ for k, v in json.loads(sys.argv[2]).items():
     setattr(m, k, v)
 if os.environ.get("FAKE_NO_CHROME"):
     m.ensure_chrome = lambda profile, project: (0, None)
+if os.environ.get("FAKE_OWNS"):  # the fake Chrome is a script, not the Chrome binary ps would show
+    m.owns = lambda pid, profile: True
 sys.exit(m.main(sys.argv[3:]))
 """
 
@@ -72,7 +76,9 @@ class H(http.server.BaseHTTPRequestHandler):
             calls["state"] += 1
             note(state=calls["state"])
             shared = calls["state"] > int(os.environ.get("FAKE_UNSHARED") or 0)
-            body = {"shared": shared, "tabs": [{"id": "t1"}] if shared else []}
+            tab_file = os.environ.get("FAKE_TAB_FILE")
+            url = open(tab_file).read().strip() if tab_file and os.path.exists(tab_file) else "about:blank"
+            body = {"shared": shared, "tabs": [{"id": "t1", "url": url, "current": True}] if shared else []}
             return self.reply(200, json.dumps(body).encode(), "application/json")
         if rest == "screenshot":
             return self.reply(200, b"\xff\xd8jpeg", "image/jpeg")
@@ -98,6 +104,20 @@ exit_after = float(os.environ.get("FAKE_EXIT_AFTER") or 0)
 if exit_after:
     threading.Timer(exit_after, lambda: (note(exited=True), os._exit(3))).start()
 srv.serve_forever()
+"""
+
+# The login helper (node agent-shoulder-login.mjs prepare) stand-in: run as a script, it records
+# what it was given, waits and prints the status in $HOME/fake-login.json (its environment holds
+# HOME and PATH only, as the real one's does).
+FAKE_LOGIN = r"""
+import json, os, sys, time
+home = os.environ["HOME"]
+config = json.load(open(os.path.join(home, "fake-login.json")))
+with open(os.path.join(home, "fake-login.log"), "a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "context": json.loads(sys.stdin.read()), "env": sorted(os.environ),
+                        "pid": os.getpid()}) + "\n")
+time.sleep(config.get("delay", 0))
+print(config.get("status", "submitted"), flush=True)
 """
 
 FAKE_CHROME = r"""#!/usr/bin/env python3
@@ -497,6 +517,261 @@ class LocalShares(Base):
         self.assertFalse(directory.exists())
 
 
+class LocalLogin(Base):
+    """`login` on a Mac session: the request reaches the (fake) helper with only what it needs, and
+    the agent gets a status, never more."""
+
+    SENTINEL = "synthetic-" + os.urandom(8).hex()  # fresh each run, never a real credential
+
+    def setUp(self):
+        super().setUp()
+        (self.base / "login.py").write_text(FAKE_LOGIN)
+        self.tab = self.base / "tab-url"
+        self.tab.write_text("https://example.com/login")
+        self.config(status="submitted")
+        self.repo = make_repo(self.home / "Projects/demo")
+        self.extra = {"IS_MAC": True, "NODE": sys.executable, "LOGIN_HELPER": str(self.base / "login.py"),
+                      "LOGIN_TIMEOUT": 20, "POLL": 0.1}
+        self.addCleanup(self.quit_chrome)
+
+    def config(self, **kw):
+        (self.home / "fake-login.json").write_text(json.dumps(kw))
+
+    def helper_runs(self):
+        path = self.home / "fake-login.log"
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+    def quit_chrome(self):
+        for lock in Path(self.paths["PROFILE_ROOT"]).glob("*/SingletonLock"):
+            pid = int(os.readlink(lock).rpartition("-")[2])
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, 9)
+
+    def start(self, cwd=None):
+        proc = self.launch("start", cwd=cwd or self.repo, extra=self.extra,
+                           env={"FAKE_OWNS": "1", "FAKE_TAB_FILE": str(self.tab)})
+        line = proc.stdout.readline().decode()
+        if not line.startswith("ready "):
+            self.fail("no ready line: %r %s" % (line, proc.stderr.read().decode()))
+        return proc, line.split()[1]
+
+    def login(self, sid, host="example.com", harness="pi", cwd=None):
+        return self.launch("login", sid, host, harness, cwd=cwd or self.repo, extra=self.extra)
+
+    def test_login_reaches_the_helper_with_its_context_only(self):
+        proc, sid = self.start()
+        login = self.login(sid, host="Example.COM")
+        out, err = login.communicate(timeout=30)
+        self.assertEqual(login.returncode, 0, err)
+        self.assertTrue(out.decode().startswith("submitted: "))
+        self.assertIn("example.com", err.decode())
+        runs = self.helper_runs()
+        self.assertEqual(len(runs), 1)
+        run = runs[0]
+        self.assertEqual(run["argv"], ["prepare"])
+        context = run["context"]
+        self.assertEqual(set(context), {"ws", "host", "url", "project", "source", "harness"})
+        self.assertEqual((context["host"], context["url"], context["project"], context["source"], context["harness"]),
+                         ("example.com", "https://example.com/login", "project-demo", "this Mac", "pi"))
+        self.assertRegex(context["ws"], r"^ws://127\.0\.0\.1:\d+/devtools/browser/[0-9a-f]+$")
+        self.assertNotIn(CODE, json.dumps(run))
+        self.assertFalse([k for k in run["env"] if k.startswith(("FAKE_", "SHOULDER", "NODE_"))], run["env"])
+        directory = Path(self.paths["STATE_ROOT"]) / sid
+        self.assertFalse((directory / "login.req").exists() or (directory / "login.res").exists())
+        # The same request is never run twice; a new one is a new run.
+        self.assertEqual(self.login(sid).wait(30), 0)
+        self.assertEqual(len(self.helper_runs()), 2)
+        self.assertEqual(self.run_helper("stop", sid, cwd=self.repo)[0], 0)
+        self.assertEqual(proc.wait(10), 0)
+
+    def test_refusals_before_the_helper(self):
+        proc, sid = self.start()
+        for host in ("https://example.com/", "127.0.0.1", "bw://x", "ex ample.com", "localhost", "*.example.com",
+                     "example.com:443", "xn--bcher-kva.example", "exämple.com", "a" * 64 + ".com", "example.com."):
+            with self.assertRaises(AS.Fail, msg=host):
+                AS.check_host(host)
+        for host in ("google.com", "accounts.google.com", "gmail.com", "www.youtube.com"):
+            with self.assertRaises(AS.Manual, msg=host):
+                AS.check_host(host)
+        self.assertEqual(AS.check_host("Login.Example.COM"), "login.example.com")
+        for harness in ("pi; rm", "", "x" * 40, "pi\n"):
+            with self.assertRaises(AS.Fail):
+                AS.check_harness(harness)
+        rc, out, err = self.run_helper("login", sid, "accounts.google.com", "pi", cwd=self.repo, extra=self.extra)
+        self.assertEqual((rc, out.decode().split(":")[0]), (1, "manual_required"))
+        self.assertIn("manual", err)
+        rc, _, err = self.run_helper("login", sid, "https://example.com/", "pi", cwd=self.repo, extra=self.extra)
+        self.assertIn("not a host", err)
+        other = make_repo(self.home / "Projects/other")
+        rc, _, err = self.run_helper("login", sid, "example.com", "pi", cwd=other, extra=self.extra)
+        self.assertIn("another project", err)
+        for url, status in (("https://example.com/login?next=/x", "origin_mismatch"),
+                            ("https://example.com:8443/login", "origin_mismatch"),
+                            ("https://evil.example/login", "origin_mismatch"),
+                            ("http://example.com/login", "origin_mismatch")):
+            self.tab.write_text(url)
+            rc, out, _ = self.run_helper("login", sid, "example.com", "pi", cwd=self.repo, extra=self.extra)
+            self.assertEqual((rc, out.decode().split(":")[0]), (1, status), url)
+        self.assertEqual(self.helper_runs(), [])
+
+    def test_only_a_status_word_comes_back(self):
+        proc, sid = self.start()
+        for status in ("not_approved", "manual_required", "unavailable"):
+            self.config(status=status)
+            rc, out, _ = self.run_helper("login", sid, "example.com", "pi", cwd=self.repo, extra=self.extra)
+            self.assertEqual((rc, out.decode().split(":")[0]), (1, status))
+        self.config(status=self.SENTINEL)  # anything but a status word is never passed on
+        rc, out, _ = self.run_helper("login", sid, "example.com", "pi", cwd=self.repo, extra=self.extra)
+        self.assertEqual((rc, out.decode().strip()), (1, AS.UNKNOWN_LOGIN))
+        self.assertNotIn(self.SENTINEL.encode(), out)
+
+    def test_one_at_a_time_and_cancelled_when_the_agent_moves_or_stops_waiting(self):
+        proc, sid = self.start()
+        self.config(status="submitted", delay=30)
+        first = self.login(sid)
+        self.assertTrue(self.wait_for(lambda: len(self.helper_runs()) == 1))
+        rc, _, err = self.run_helper("login", sid, "example.com", "pi", cwd=self.repo, extra=self.extra)
+        self.assertIn("Login already in progress", err)
+        self.tab.write_text("https://example.com/elsewhere")
+        out, _ = first.communicate(timeout=20)
+        self.assertEqual(out.decode().strip(), AS.UNKNOWN_LOGIN)
+        helper = self.helper_runs()[0]["pid"]
+        self.assertTrue(self.wait_for(lambda: not AS.alive(helper), 5), "the helper is stopped")
+        # The agent giving up (its login command ends) stops the helper too.
+        self.tab.write_text("https://example.com/login")
+        second = self.login(sid)
+        self.assertTrue(self.wait_for(lambda: len(self.helper_runs()) == 2))
+        second.terminate()
+        second.wait(10)
+        helper = self.helper_runs()[1]["pid"]
+        self.assertTrue(self.wait_for(lambda: not AS.alive(helper), 5))
+
+    def test_stopping_the_session_stops_its_sign_in(self):
+        proc, sid = self.start()
+        self.config(status="submitted", delay=30)
+        third = self.login(sid)
+        self.assertTrue(self.wait_for(lambda: len(self.helper_runs()) == 1))
+        self.assertEqual(self.run_helper("stop", sid, cwd=self.repo)[0], 0)
+        out, _ = third.communicate(timeout=20)
+        self.assertEqual(out.decode().strip(), AS.UNKNOWN_LOGIN)
+        helper = self.helper_runs()[0]["pid"]
+        self.assertTrue(self.wait_for(lambda: not AS.alive(helper), 5))
+        self.assertEqual(proc.wait(10), 0)
+
+    def test_scratch_sessions_cannot_sign_in(self):
+        plain = self.base / "plain"
+        plain.mkdir()
+        proc, sid = self.start(cwd=plain)
+        rc, _, err = self.run_helper("login", sid, "example.com", "pi", cwd=plain, extra=self.extra)
+        self.assertIn("project browser", err)
+        self.assertEqual(self.helper_runs(), [])
+
+    def test_manual_reopens_chrome_without_debugging(self):
+        proc, sid = self.start()
+        second, other = self.start()
+        rc, _, err = self.run_helper("manual", sid, cwd=self.base, extra=self.extra)
+        self.assertIn("other session", err)
+        self.assertEqual(self.run_helper("stop", other, cwd=self.repo)[0], 0)
+        manual = self.launch("manual", sid, cwd=self.base, extra=self.extra)
+        self.assertIn(b"Quit project-demo's Chrome", manual.stdout.readline())
+        self.quit_chrome()  # the user quits it
+        out, err = manual.communicate(timeout=20)
+        self.assertEqual(manual.returncode, 0, err)
+        self.assertIn(b"without automation", out)
+        launches = lambda: [json.loads(l) for l in (self.base / "chrome.log").read_text().splitlines()]
+        self.assertTrue(self.wait_for(lambda: len(launches()) == 2), launches())  # the sessions' shared Chrome, then manual's
+        last = launches()[-1]
+        self.assertTrue(any(a.startswith("--user-data-dir=") and a.endswith("/profiles/project-demo") for a in last))
+        self.assertFalse([a for a in last if "remote-debugging" in a], last)
+        # Real shoulder ends with its Chrome; the fake one does not, so stop it.
+        self.assertEqual(self.run_helper("stop", sid, cwd=self.repo)[0], 0)
+        self.assertEqual(proc.wait(10), 0)
+
+
+class FakeLogin:
+    def __init__(self, start=None, poll=None):
+        self.request = None
+        self.done = set()
+        self.started, self.cancelled = [], 0
+        self._start, self._poll = start, poll
+
+    def start(self, request):
+        self.done.add(request["id"])
+        self.started.append(request)
+        if self._start:
+            return self._start
+        self.request = request
+        return None
+
+    def poll(self):
+        if self._poll:
+            self.request = None
+        return self._poll
+
+    def cancel(self):
+        self.cancelled += 1
+        self.request = None
+
+
+class MacControl(unittest.TestCase):
+    """The Mac's end of the control channel (serve_remote_login): what it accepts from the NUC."""
+
+    def run_frames(self, lines, login):
+        inbox = queue.Queue()
+        for line in lines:
+            inbox.put(line)
+        tunnel = mock.Mock()
+        tunnel.stdin = io.BytesIO()
+        ok = AS.serve_remote_login(inbox, tunnel, login)
+        return ok, [json.loads(l) for l in tunnel.stdin.getvalue().decode().splitlines()]
+
+    def test_requests_results_and_cancels(self):
+        rid = "a" * 32
+        good = json.dumps({"t": "login", "id": rid, "host": "Example.com", "harness": "pi"})
+        login = FakeLogin()
+        ok, sent = self.run_frames([good], login)
+        self.assertTrue(ok)
+        self.assertEqual(login.started[0]["host"], "example.com")
+        self.assertEqual(sent, [])
+        login._poll = "submitted"
+        ok, sent = self.run_frames([], login)
+        self.assertEqual(sent, [{"t": "result", "id": rid, "status": "submitted"}])
+        refused = FakeLogin(start="origin_mismatch")
+        ok, sent = self.run_frames([json.dumps({"t": "login", "id": "b" * 32, "host": "x.com", "harness": "pi"})], refused)
+        self.assertEqual(sent, [{"t": "result", "id": "b" * 32, "status": "origin_mismatch"}])
+        busy = FakeLogin()
+        busy.request = {"id": "c" * 32}
+        ok, sent = self.run_frames([json.dumps({"t": "login", "id": "d" * 32, "host": "x.com", "harness": "pi"})], busy)
+        self.assertEqual(sent, [{"t": "result", "id": "d" * 32, "status": "unavailable"}])
+        ok, _ = self.run_frames([json.dumps({"t": "cancel", "id": "e" * 32})], busy)
+        self.assertEqual(busy.cancelled, 0)
+        ok, _ = self.run_frames([json.dumps({"t": "cancel", "id": "c" * 32})], busy)
+        self.assertEqual(busy.cancelled, 1)
+
+    def test_anything_else_ends_the_share(self):
+        rid = "f" * 32
+        for line in (None, "not json", json.dumps([1]), json.dumps({"t": "login", "id": rid, "host": "x.com"}),
+                     json.dumps({"t": "login", "id": rid, "host": "x.com", "harness": "pi", "url": "https://x.com/"}),
+                     json.dumps({"t": "login", "id": "short", "host": "x.com", "harness": "pi"}),
+                     json.dumps({"t": "login", "id": rid, "host": "https://x.com", "harness": "pi"})):
+            with self.subTest(line=line):
+                login = FakeLogin()
+                ok, sent = self.run_frames([line], login)
+                self.assertFalse(ok)
+                self.assertEqual((login.started, sent), ([], []))
+        replay = FakeLogin()
+        replay.done.add(rid)
+        ok, _ = self.run_frames([json.dumps({"t": "login", "id": rid, "host": "x.com", "harness": "pi"})], replay)
+        self.assertFalse(ok)
+
+    def test_frames_are_bounded(self):
+        inbox = queue.Queue()
+        AS.frames_of(io.BytesIO(b"ok\n" + b"x" * 2000 + b"\n"), inbox)
+        self.assertEqual(inbox.get(timeout=5), "ok")
+        self.assertIsNone(inbox.get(timeout=5))
+        self.assertIsNone(AS.frame({"t": "x", "pad": "y" * 2000}))
+
+
 class Unix(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
@@ -573,6 +848,52 @@ class NucPairs(Base):
         self.assertEqual(pair.wait(10), 0)
         self.assertFalse(os.path.exists(answer["socket"]))
         self.assertFalse((Path(self.paths["STATE_ROOT"]) / sid).exists())
+
+    def read_frame(self, receiver):
+        line = receiver.stdout.readline()
+        self.assertTrue(line, receiver.stderr.read().decode() if receiver.poll() is not None else "no frame")
+        return json.loads(line)
+
+    def test_login_control_channel(self):
+        pair, sid, _ = self.pair()
+        self.serve_socket(self.resolve(sid)["socket"])
+        receiver = self.receive(sid)
+        receiver.stdin.write((CODE + "\n").encode())
+        receiver.stdin.flush()
+        self.assertEqual(receiver.stdout.readline(), b"ok\n")
+        self.assertEqual(pair.stdout.readline().decode().split()[0], "ready")
+        # A Mac that never said hello cannot sign in.
+        rc, _, err = self.run_helper("login", sid, "example.com", "pi", cwd=self.repo, extra=self.nuc)
+        self.assertIn("cannot sign in", err)
+        receiver.stdin.write(b'{"t":"hello","v":1}\n')
+        receiver.stdin.flush()
+        state = Path(self.paths["STATE_ROOT"]) / sid / "state.json"
+        self.assertTrue(self.wait_for(lambda: json.loads(state.read_text()).get("login") is True))
+        login = self.launch("login", sid, "Example.com", "pi", cwd=self.repo, extra=self.nuc)
+        request = self.read_frame(receiver)
+        self.assertEqual(set(request), {"t", "id", "host", "harness"})
+        self.assertEqual((request["t"], request["host"], request["harness"]), ("login", "example.com", "pi"))
+        self.assertNotIn(CODE, json.dumps(request))
+        # Answers for another id, unknown statuses and junk are ignored; the matching one is passed on.
+        for junk in (json.dumps({"t": "result", "id": "0" * 32, "status": "submitted"}),
+                     json.dumps({"t": "result", "id": request["id"], "status": "pwned"}), "not json"):
+            receiver.stdin.write((junk + "\n").encode())
+        receiver.stdin.write((json.dumps({"t": "result", "id": request["id"], "status": "submitted"}) + "\n").encode())
+        receiver.stdin.flush()
+        out, err = login.communicate(timeout=20)
+        self.assertEqual(login.returncode, 0, err)
+        self.assertTrue(out.decode().startswith("submitted: "))
+        # An agent that stops waiting cancels on the Mac.
+        second = self.launch("login", sid, "example.com", "pi", cwd=self.repo, extra=self.nuc)
+        request = self.read_frame(receiver)
+        second.terminate()
+        second.wait(10)
+        self.assertEqual(self.read_frame(receiver), {"t": "cancel", "id": request["id"]})
+        # The same request id never goes twice; an over-long line ends the share.
+        receiver.stdin.write(b"x" * 3000 + b"\n")
+        receiver.stdin.flush()
+        self.assertEqual(receiver.wait(10), 0)
+        self.assertEqual(pair.wait(10), 0)
 
     def test_disconnect_ends_the_pair(self):
         pair, sid, _ = self.pair()
@@ -661,6 +982,26 @@ class Rendering(unittest.TestCase):
                 self.assertEqual(".ssh/config.d/00-plain-keys" in ignore, not mac)
                 for target in (".local/bin/agent-shoulder", ".agents/skills/shoulder"):
                     self.assertEqual(target in ignore, host == "agentbox-box")
+                # The login helper drives Chrome with a vault login: the Macs only.
+                self.assertEqual(".local/libexec/agent-shoulder-login.mjs" in ignore, not mac)
+
+
+class LoginHelper(unittest.TestCase):
+    """The Mac login helper's own tests (Node, fake CDP and approval, synthetic values)."""
+
+    def test_node_suite(self):
+        node = None
+        with contextlib.suppress(AS.Fail):
+            node = AS.trusted_node()
+        node = node or shutil.which("node")
+        if not node:
+            self.skipTest("no node")
+        major = subprocess.run([node, "-p", "process.versions.node.split('.')[0]"], capture_output=True, text=True)
+        if major.returncode or int(major.stdout) < 22:
+            self.skipTest("node 22 or newer needed")
+        out = subprocess.run([node, "--test", str(ROOT / "lib/test_agent_shoulder_login.mjs")],
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stdout[-4000:] + out.stderr[-2000:])
 
 
 if __name__ == "__main__":

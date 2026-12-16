@@ -6,6 +6,10 @@
                                            local checks only
   bin/smoke-agent-shoulder --installed     after landing: the installed helper and shoulder,
                                            plus a NUC pair/share/get/post/stop round trip
+  ... --login-fixture                      also the Mac login helper on a loopback login form:
+                                           its real prepare and worker in real Chrome, a fake
+                                           approval with synthetic values (never aac-touchid
+                                           or the vault), and `manual` on a disposable profile
 
 It opens real Chrome windows. Projects are disposable repositories outside ~/Projects, so
 their profiles are fresh repo-<hash> ones, removed at the end with the Chromes it started;
@@ -31,6 +35,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER_SOURCE = ROOT / "home/dot_local/bin/executable_agent-shoulder"
+LOGIN_SOURCE = ROOT / "home/dot_local/libexec/agent-shoulder-login.mjs"
+LOGIN_HARNESS = ROOT / "bin/smoke-agent-shoulder-login.mjs"
 PIN = json.loads((ROOT / "home/.chezmoidata/macos-tools.json").read_text())["shoulder"]
 HOME = Path.home()
 STATE_ROOT = HOME / ".cache/agent-shoulder"
@@ -46,6 +52,65 @@ sys.exit(m.main(sys.argv[1:]))
 """
 
 failures = []
+
+LOGIN_FORM = """<!doctype html><title>{title}</title>{body}"""
+FORMS = {
+    "/login": '<form method="post" action="/session">{user}{password}{remember}<button type="submit">Sign in</button></form>',
+    "/login-get": '<form action="/session">{user}{password}<button type="submit">Sign in</button></form>',
+    "/login-two": '<form method="post" action="/session">{user}{password}<label>Again <input type="password" name="again"></label>'
+                  '<button type="submit">Sign in</button></form>',
+    "/login-cross": '<form method="post" action="http://localhost:{port}/session">{user}{password}<button type="submit">Sign in</button></form>',
+    "/login-prefilled": '<form method="post" action="/session"><label>Email <input type="email" name="email" value="someone@example.com"></label>'
+                        '{password}<button type="submit">Sign in</button></form>',
+    "/login-iframe": '<iframe src="/login" style="width:600px;height:300px"></iframe>',
+    "/login-hidden": '<form method="post" action="/session">{user}<input type="password" name="password" style="display:none">'
+                     '<button type="submit">Sign in</button></form>',
+    "/login-mfa": '<form method="post" action="/session-mfa">{user}{password}<button type="submit">Sign in</button></form>',
+    "/mfa": '<form method="post" action="/code"><label>Code <input name="code" autocomplete="one-time-code"></label>'
+            '<button type="submit">Verify</button></form>',
+    "/home": "<h1>Signed in</h1>",
+}
+
+
+class LoginFixture(http.server.BaseHTTPRequestHandler):
+    """A site with one test account: posts are recorded, a right login sets a session cookie."""
+    posts = []
+    sentinel = ""
+
+    def page(self, status, body, headers=()):
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html")
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def do_GET(self):
+        if self.path == "/whoami":
+            signed = "sid=ok" in (self.headers.get("Cookie") or "")
+            return self.page(200, "<p id=who>%s</p>" % ("signed-in" if signed else "anonymous"))
+        form = FORMS.get(self.path)
+        if form is None:
+            return self.page(404, "no")
+        body = form.format(port=self.server.server_address[1],
+                           user='<label>Email <input type="email" name="email" autocomplete="username"></label>',
+                           password='<label>Password <input type="password" name="password" autocomplete="current-password"></label>',
+                           remember='<label><input type="checkbox" name="remember"> Remember me</label>')
+        self.page(200, LOGIN_FORM.format(title=self.path, body=body))
+
+    def do_POST(self):
+        import urllib.parse
+        data = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode())
+        right = data.get("email") == ["ada@example.com"] and data.get("password") == [self.sentinel]
+        LoginFixture.posts.append((self.path, right))
+        if self.path == "/session" and right:
+            return self.page(303, "", [("Location", "/home"), ("Set-Cookie", "sid=ok; Path=/")])
+        if self.path == "/session-mfa" and right:
+            return self.page(303, "", [("Location", "/mfa")])
+        self.page(403, "no")
+
+    def log_message(self, *a):
+        pass
 
 
 def check(name, ok, detail=""):
@@ -201,6 +266,70 @@ class Smoke:
         check("a's storage survives a relaunch", '"A"' in self.call(a_dir, "post", s_a3, "js", 'localStorage.getItem("k")')[1])
         check("stop a3", self.stop(a_dir, s_a3, a3))
 
+    def login_fixture(self, login_helper):
+        """The login helper's real prepare and worker against LoginFixture, a fake approval."""
+        sentinel = "synthetic-" + os.urandom(8).hex()
+        LoginFixture.sentinel = sentinel
+        LoginFixture.posts = []
+        site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LoginFixture)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        base = "http://127.0.0.1:%d" % site.server_address[1]
+        try:
+            a_dir, b_dir = self.repo("login-a"), self.repo("login-b")
+            a1, s_a1, p_a = self.start(a_dir)
+            b1, s_b1, _ = self.start(b_dir)
+            self.call(a_dir, "post", s_a1, "navigate", base + "/whoami")
+            before = self.state(a_dir, s_a1).get("tabs")
+            words = (PROFILES / p_a / "DevToolsActivePort").read_text().split()
+            ws = "ws://127.0.0.1:%s%s" % (words[0], words[1])
+            node = subprocess.run(["/bin/sh", "-c", 'ls -d "$HOME"/.nvm/versions/node/v2[4-9]*/bin/node | sort -V | tail -1'],
+                                  capture_output=True, text=True).stdout.strip()
+            out = subprocess.run([node, str(LOGIN_HARNESS), str(login_helper), ws, base, sentinel],
+                                 capture_output=True, text=True, timeout=300)
+            check("login harness output carries no credential", sentinel not in out.stdout + out.stderr)
+            try:
+                results = json.loads(out.stdout)
+            except ValueError:
+                check("login harness ran", False, out.stderr[-500:])
+                return
+            expected = {"/login": "submitted", "/login-get": "manual_required", "/login-two": "manual_required",
+                        "/login-cross": "origin_mismatch", "/login-prefilled": "manual_required",
+                        "/login-iframe": "manual_required", "/login-hidden": "manual_required",
+                        "/login-mfa": "submitted", "wrongItem": "origin_mismatch"}
+            for page, status in expected.items():
+                check("login %s: %s" % (page, status), results.get(page) == status, results.get(page))
+            check("production refuses the plain-HTTP fixture", results.get("production") != "submitted", results.get("production"))
+            check("only the two plain forms were posted, each once with the right login",
+                  sorted(LoginFixture.posts) == [("/session", True), ("/session-mfa", True)], LoginFixture.posts)
+            check("the agent's tab never saw the private tab", self.state(a_dir, s_a1).get("tabs") == before,
+                  self.state(a_dir, s_a1).get("tabs"))
+            pages = json.loads(urllib_get("http://127.0.0.1:%s/json/list" % words[0]))
+            urls = [p.get("url", "") for p in pages if p.get("type") == "page"]
+            check("a signed-in tab with nothing more to ask is closed", not any(u.endswith("/home") for u in urls), urls)
+            check("a tab asking for a code stays for the user", any(u.endswith("/mfa") for u in urls), urls)
+            self.call(a_dir, "post", s_a1, "navigate", base + "/whoami")
+            check("the project is signed in", "signed-in" in self.call(a_dir, "get", s_a1, "page")[1])
+            self.call(b_dir, "post", s_b1, "navigate", base + "/whoami")
+            check("another project is not", "anonymous" in self.call(b_dir, "get", s_b1, "page")[1])
+            check("stop b1", self.stop(b_dir, s_b1, b1))
+            # manual: the user quits the project's Chrome, it comes back without remote debugging.
+            manual = subprocess.Popen(self.helper + ["manual", s_a1], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      cwd=self.tmp)
+            self.procs.append(manual)
+            check("manual asks the user to quit", "Quit" in (read_line(manual, 30) or ""))
+            check("the user quits it", self.quit_chrome(p_a))
+            out, err = manual.communicate(timeout=60)
+            check("manual reopens it", manual.returncode == 0 and b"without automation" in out, err.decode()[-300:])
+            time.sleep(2)
+            profile = PROFILES / p_a
+            pid = int(os.readlink(profile / "SingletonLock").rpartition("-")[2])
+            args = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True).stdout
+            check("the reopened Chrome has no remote debugging", "--user-data-dir=%s" % profile in args
+                  and "remote-debugging" not in args, args[:300])
+            a1.wait(30)
+        finally:
+            site.shutdown()
+
     def nuc(self):
         remote = subprocess.run(["ssh", "-T", NUC, "d=$(mktemp -d /tmp/as-smoke.XXXXXX) && git init -q \"$d\" && echo \"$d\""],
                                 capture_output=True, text=True, timeout=30).stdout.strip()
@@ -264,6 +393,12 @@ class Smoke:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
+def urllib_get(url):
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=10) as r:
+        return r.read().decode()
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -277,6 +412,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--binary", help="a downloaded shoulder_darwin_<arch> to test the checkout's helper with")
     mode.add_argument("--installed", action="store_true", help="the installed helper and shoulder, plus the NUC")
+    parser.add_argument("--login-fixture", action="store_true", help="also the login helper on a loopback form")
     args = parser.parse_args()
     if sys.platform != "darwin":
         raise SystemExit("agent-shoulder runs Chrome on the Macs")
@@ -296,6 +432,8 @@ def main():
     smoke = Smoke(helper)
     try:
         smoke.local()
+        if args.login_fixture:
+            smoke.login_fixture(LOGIN_SOURCE if args.binary else HOME / ".local/libexec/agent-shoulder-login.mjs")
         if args.installed:
             smoke.nuc()
     finally:
