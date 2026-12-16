@@ -37,3 +37,6 @@
 .config/agents/prose-width.json
 # 2026-12-12: zellij-appearance retired (its LaunchAgent goes in converge/retired.sh).
 .local/bin/zellij-appearance
+# 2026-12-16: per-tool NUC SSH aliases, replaced by nuc-direct in 00-plain-keys (callers add their own forwards).
+.ssh/config.d/00-rex-nuc
+.ssh/config.d/00-shoulder-nuc

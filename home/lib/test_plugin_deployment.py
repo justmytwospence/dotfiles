@@ -245,7 +245,7 @@ class Deployment(unittest.TestCase):
 
     REX = tuple(".chezmoitemplates/converge/rex-%s.sh" % n for n in ("server", "tunnel", "config", "preferences"))
     REX_PLIST = "private_Library/private_LaunchAgents/com.spencerboucher.rex-nuc-tunnel.plist.tmpl"
-    REX_SSH = "private_dot_ssh/private_config.d/private_00-rex-nuc.tmpl"
+    NUC_SSH = "private_dot_ssh/private_config.d/private_00-plain-keys"
     REX_WRAPPER = "dot_local/bin/executable_rex-nuc-tunnel.tmpl"
 
     def test_rex_rendered_transport_and_host_exclusions(self):
@@ -284,7 +284,7 @@ class Deployment(unittest.TestCase):
                 self.assertEqual(assignments, expected)
                 ignores = set(self.render(".chezmoiignore").splitlines())
                 self.assertEqual(".local/bin/rex-nuc-tunnel" in ignores, not mac)
-                self.assertEqual(".ssh/config.d/00-rex-nuc" in ignores, not mac)
+                self.assertEqual(".ssh/config.d/00-plain-keys" in ignores, not mac)
                 self.assertEqual("Library" in ignores, not mac)
                 self.assertEqual(".config/systemd/user/rex.service" in ignores, host != "nuc")
                 self.assertEqual(".config/systemd/user/default.target.wants/rex.service" in ignores,
@@ -461,12 +461,10 @@ class Deployment(unittest.TestCase):
                 self.assertEqual(pin["sha256"]["amd64"], entry["checksum"]["sha256"])
                 self.assertEqual(pin["members"]["amd64"], {"rex": entry["path"]})
 
-    def test_rex_mac_plist_and_ssh_syntax(self):
-        data = json.loads((ROOT / ".chezmoidata/rex.json").read_text())["rex"]
+    def test_rex_mac_plist(self):
         for host in ("mac-pro", "mac-air"):
             with self.subTest(host=host):
                 self.configure(host)
-                # SSH checks Unix socket path length even with -G; keep this synthetic path short.
                 home = "/tmp/Rex home & fixtures"
                 override = {"chezmoi": {"homeDir": home}}
                 rendered = self.render(self.REX_PLIST, override)
@@ -482,41 +480,89 @@ class Deployment(unittest.TestCase):
                 if shutil.which("plutil"):
                     subprocess.run(["plutil", "-lint", "--", str(fixture)],
                                    check=True, capture_output=True)
-                stanza = self.render(self.REX_SSH, override)
-                self.assertTrue(stanza.rstrip().endswith("Host *"))
-                self.assertEqual(stanza.count("LocalForward "), 1)
-                self.assertNotIn("RemoteForward", stanza)
-                fixture = self.base / "ssh_config"
-                fixture.write_text(stanza)
-                # -G only parses this standalone fixture; it never connects or reads ~/.ssh/config.
-                if not shutil.which("ssh"):
-                    continue
-                parsed = subprocess.run(["ssh", "-F", str(fixture), "-G", "rex-nuc"],
-                                        text=True, capture_output=True)
-                self.assertEqual(parsed.returncode, 0, parsed.stderr)
-                values = dict(l.split(" ", 1) for l in parsed.stdout.splitlines())
-                for key, expected in {
-                    "hostname": data["nuc"]["destination"], "user": data["nuc"]["user"],
-                    "identityfile": "~/.ssh/nuc_ed25519", "identitiesonly": "yes",
-                    "identityagent": "none", "batchmode": "yes", "stricthostkeychecking": "true",
-                    "controlmaster": "false", "exitonforwardfailure": "yes", "connecttimeout": "10",
-                    "serveraliveinterval": "15", "serveralivecountmax": "3",
-                    "streamlocalbindunlink": "yes", "streamlocalbindmask": "0177",
-                }.items():
-                    self.assertEqual(values[key], expected, key)
-                self.assertNotIn("controlpath", values)
-                self.assertNotIn("remoteforward", values)
-                self.assertEqual(values["localforward"], home + "/" + data["localSocket"]
-                                 + " " + data["nuc"]["remoteSocket"])
+
+    @staticmethod
+    def ssh_options(config, host, *extra):
+        """`ssh -G` of a fixture config: {key: [values]} (forwards repeat). It never connects."""
+        parsed = subprocess.run(["ssh", "-F", str(config), "-G", *extra, host], text=True, capture_output=True)
+        if parsed.returncode:
+            raise AssertionError(parsed.stderr)
+        options = {}
+        for line in parsed.stdout.splitlines():
+            key, _, value = line.partition(" ")
+            options.setdefault(key, []).append(value)
+        return options
+
+    @unittest.skipUnless(shutil.which("ssh"), "ssh is not installed")
+    def test_nuc_direct_is_forward_free_and_callers_add_their_own(self):
+        """The managed key stanza ahead of a hand-kept `nuc` with reverse forwards and the
+        Bitwarden agent's catch-all, as ~/.ssh/config reads them: nuc keeps its forwards,
+        nuc-direct has none, and each tool's own -L or -R is the only forward it gets."""
+        managed = (ROOT / self.NUC_SSH).read_text()
+        self.assertNotRegex(managed, r"(?im)^\s*(Local|Remote|Dynamic)Forward|StreamLocalBindUnlink")
+        config = self.base / "ssh_config"
+        config.write_text(managed + "\n" + "\n".join([
+            "Host nuc", "  HostName nuc.lan", "  User spencer", "  ServerAliveInterval 15",
+            "  ServerAliveCountMax 6", "  RemoteForward 18339 127.0.0.1:18339",
+            "  RemoteForward 7877 /tmp/claude-notify.sock", "", "Match all",
+            "  IdentityAgent /tmp/bitwarden.sock", ""]))
+        nuc = self.ssh_options(config, "nuc")
+        direct = self.ssh_options(config, "nuc-direct")
+        github = self.ssh_options(config, "github.com")
+        self.assertEqual(len(nuc["remoteforward"]), 2)
+        self.assertEqual(nuc["serveralivecountmax"], ["6"])
+        self.assertEqual(nuc.get("batchmode"), ["no"])
+        for key in ("remoteforward", "localforward", "dynamicforward"):
+            self.assertNotIn(key, direct)
+        for options in (nuc, direct):
+            self.assertEqual(options["identityfile"], ["~/.ssh/nuc_ed25519"])
+            self.assertEqual(options["identityagent"], ["none"])
+            self.assertEqual(options["identitiesonly"], ["yes"])
+            self.assertEqual((options["hostname"], options["user"]), (["nuc.lan"], ["spencer"]))
+        for key, expected in {
+            "batchmode": "yes", "stricthostkeychecking": "true", "controlmaster": "false",
+            "exitonforwardfailure": "yes", "connecttimeout": "10", "serveraliveinterval": "15",
+            "serveralivecountmax": "3", "streamlocalbindmask": "0177", "streamlocalbindunlink": "no",
+        }.items():
+            self.assertEqual(direct[key], [expected], key)
+        self.assertNotIn("controlpath", direct)
+        self.assertEqual(github["identityfile"], ["~/.ssh/github_ed25519"])
+        self.assertEqual(github.get("batchmode"), ["no"])
+        self.assertNotIn("exitonforwardfailure", {k for k, v in github.items() if v == ["yes"]})
+        # Rex's tunnel: one local socket forward, and only it unlinks a stale socket.
+        local, remote = "/tmp/Rex home & fixtures/nuc.sock", "/run/user/1000/rex/server.sock"
+        rex = self.ssh_options(config, "nuc-direct", "-o", "StreamLocalBindUnlink=yes", "-L", local + ":" + remote)
+        self.assertEqual(rex["localforward"], [local + " " + remote])
+        self.assertNotIn("remoteforward", rex)
+        self.assertEqual(rex["streamlocalbindunlink"], ["yes"])
+        # agent-shoulder's share: one reverse socket forward to the share's loopback port.
+        share = "/home/spencer/.cache/agent-shoulder/%s/s.sock" % ("a" * 32)
+        shoulder = self.ssh_options(config, "nuc-direct", "-R", share + ":127.0.0.1:4321")
+        self.assertEqual(len(shoulder["remoteforward"]), 1)
+        self.assertTrue(shoulder["remoteforward"][0].startswith(share + " "), shoulder["remoteforward"])
+        self.assertTrue(shoulder["remoteforward"][0].endswith(":4321"), shoulder["remoteforward"])
+        self.assertNotIn("localforward", shoulder)
+        self.assertEqual(shoulder["streamlocalbindunlink"], ["no"])
+
+    def test_retired_per_tool_nuc_aliases(self):
+        remove = (ROOT / ".chezmoiremove").read_text().splitlines()
+        for target, source in ((".ssh/config.d/00-rex-nuc", "private_dot_ssh/private_config.d/private_00-rex-nuc.tmpl"),
+                               (".ssh/config.d/00-shoulder-nuc", "private_dot_ssh/private_config.d/private_00-shoulder-nuc")):
+            self.assertIn(target, remove)
+            self.assertFalse((ROOT / source).exists())
+        rex = json.loads((ROOT / ".chezmoidata/rex.json").read_text())["rex"]["nuc"]
+        self.assertFalse({"alias", "destination", "user"} & set(rex))
+        # The tunnel's script reruns (and reloads the job) when the shared SSH definition changes.
+        script = (ROOT / ".chezmoiscripts/run_onchange_after_66-rex-tunnel.sh.tmpl").read_text()
+        self.assertIn('include "%s" | sha256sum' % self.NUC_SSH, script)
 
     def test_rex_wrapper_quotes_home_and_uses_manifest(self):
         self.home = self.base / "home with spaces"
         self.home.mkdir()
         data = json.loads((ROOT / ".chezmoidata/rex.json").read_text())["rex"]
         data["localSocket"] = ".local/state/rex custom/ssh/nuc.sock"
-        data["nuc"]["alias"] = "rex-fixture"
+        data["nuc"]["remoteSocket"] = "/run/user/1000/rex fixture/server.sock"
         wrapper = self.render(self.REX_WRAPPER, {"rex": data})
-        self.assertIn('exec /usr/bin/ssh -NT "rex-fixture"', wrapper)
         self.assertIn("umask 077", wrapper)
         ssh = self.base / "fake ssh"
         ssh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >"$HOME/ssh-args"\n'
@@ -527,7 +573,10 @@ class Deployment(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         directory = self.home / Path(data["localSocket"]).parent
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
-        self.assertEqual((self.home / "ssh-args").read_text().splitlines(), ["-NT", "rex-fixture"])
+        self.assertEqual((self.home / "ssh-args").read_text().splitlines(), [
+            "-NT", "-o", "StreamLocalBindUnlink=yes",
+            "-L", "%s/%s:%s" % (self.home, data["localSocket"], data["nuc"]["remoteSocket"]),
+            "nuc-direct"])
         self.assertEqual(int((self.home / "ssh-umask").read_text().strip(), 8), 0o077)
         self.assertNotIn("StrictHostKeyChecking", wrapper)
 
@@ -572,7 +621,7 @@ class Deployment(unittest.TestCase):
         self.rex_file(".ssh/nuc_ed25519")
         self.rex_file("Library/LaunchAgents/com.spencerboucher.rex-nuc-tunnel.plist")
         self.rex_file(".local/bin/rex-nuc-tunnel", executable=True)
-        self.rex_file(".ssh/config.d/00-rex-nuc")
+        self.rex_file(".ssh/config.d/00-plain-keys")
         if active:
             self.rex_file("active")
         if terminfo:
@@ -806,7 +855,7 @@ launchctl() {
             self.assertNotIn(command, self.rex_calls())
         # The script only runs when an input changed: a loaded job is reloaded exactly once.
         for path in ("Library/LaunchAgents/com.spencerboucher.rex-nuc-tunnel.plist",
-                     ".local/bin/rex-nuc-tunnel", ".ssh/config.d/00-rex-nuc"):
+                     ".local/bin/rex-nuc-tunnel", ".ssh/config.d/00-plain-keys"):
             with self.subTest(path=path):
                 with (self.home / path).open("a") as out:
                     out.write("changed\n")
@@ -826,7 +875,7 @@ launchctl() {
         self.rex_fixture("mac-pro", local_socket=False)
         self.rex_file("loaded")
         files = ("Library/LaunchAgents/com.spencerboucher.rex-nuc-tunnel.plist",
-                 ".local/bin/rex-nuc-tunnel", ".ssh/config.d/00-rex-nuc")
+                 ".local/bin/rex-nuc-tunnel", ".ssh/config.d/00-plain-keys")
         key = "".join(hashlib.sha256((self.home / f).read_bytes()).hexdigest() + " " for f in files)
         stamp = self.home / ".local/state/dotfiles/converge/rex-tunnel"
         stamp.parent.mkdir(parents=True)
@@ -871,7 +920,7 @@ launchctl() {
     def test_rex_mac_tunnel_bootout_failure_fails_and_retries(self):
         self.rex_fixture("mac-pro", local_socket=False)
         self.assert_rex_success(self.run_rex())
-        self.rex_file(".ssh/config.d/00-rex-nuc", "new definition\n")
+        self.rex_file(".ssh/config.d/00-plain-keys", "new definition\n")
         result = self.run_rex("BOOTOUT_FAIL=1")
         self.assertIn("failed=rex_tunnel\n", result.stdout)
         self.assertNotIn("bootstrap", self.rex_calls())
@@ -882,7 +931,7 @@ launchctl() {
     def test_rex_mac_tunnel_stale_bootout_is_bounded(self):
         self.rex_fixture("mac-air", local_socket=False)
         self.assert_rex_success(self.run_rex())
-        self.rex_file(".ssh/config.d/00-rex-nuc", "new definition\n")
+        self.rex_file(".ssh/config.d/00-plain-keys", "new definition\n")
         result = self.run_rex("BOOTOUT_STALE=1")
         self.assertIn("failed=rex_tunnel\n", result.stdout)
         self.assertEqual(self.rex_calls().count("sleep 0.5"), 20)
@@ -903,7 +952,7 @@ launchctl() {
                 self.rex_file(path, executable=path.endswith("/rex"))
         self.configure("mac-pro")
         for path in (".ssh/nuc_ed25519", "Library/LaunchAgents/com.spencerboucher.rex-nuc-tunnel.plist",
-                     ".local/bin/rex-nuc-tunnel", ".ssh/config.d/00-rex-nuc"):
+                     ".local/bin/rex-nuc-tunnel", ".ssh/config.d/00-plain-keys"):
             with self.subTest(path=path):
                 (self.home / path).unlink()
                 result = self.run_rex()

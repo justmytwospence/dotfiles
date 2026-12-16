@@ -280,12 +280,11 @@ class Validation(Base):
     def test_argv_and_environment(self):
         sid = "c" * 32
         self.assertEqual(AS.shoulder_argv(sid)[1:], ["browser", "-y", "-t", "localhost", "-tabs", "new", "-name", "agent-cccccccccccc"])
+        # Transport policy lives in nuc-direct (~/.ssh/config.d/00-plain-keys); a share adds only its forward.
         self.assertEqual(AS.ssh_receive_argv("/home/s/.cache/agent-shoulder/%s/s.sock" % sid, 4321, sid), [
-            "ssh", "-S", "none", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-            "-R", "/home/s/.cache/agent-shoulder/%s/s.sock:127.0.0.1:4321" % sid, "shoulder-nuc",
+            "ssh", "-T", "-R", "/home/s/.cache/agent-shoulder/%s/s.sock:127.0.0.1:4321" % sid, "nuc-direct",
             "~/.local/bin/agent-shoulder receive " + sid])
-        self.assertEqual(AS.ssh_resolve_argv(sid)[-2:], ["shoulder-nuc", "~/.local/bin/agent-shoulder resolve " + sid])
+        self.assertEqual(AS.ssh_resolve_argv(sid), ["ssh", "-T", "nuc-direct", "~/.local/bin/agent-shoulder resolve " + sid])
         with mock.patch.dict(os.environ, {"SHOULDER_DEBUG": "1", "SHOULDER_CHROME": "/x", "KEEP": "1"}):
             env = AS.shoulder_env("/p")
         self.assertEqual({k: v for k, v in env.items() if k.startswith("SHOULDER")}, {"SHOULDER_CHROME_DIR": "/p"})
@@ -659,22 +658,9 @@ class Rendering(unittest.TestCase):
                     self.assertIn("executable = true", block)
                 else:
                     self.assertNotIn(".local/bin/shoulder", externals)
-                self.assertEqual(".ssh/config.d/00-shoulder-nuc" in ignore, not mac)
+                self.assertEqual(".ssh/config.d/00-plain-keys" in ignore, not mac)
                 for target in (".local/bin/agent-shoulder", ".agents/skills/shoulder"):
                     self.assertEqual(target in ignore, host == "agentbox-box")
-
-    def test_ssh_alias_has_no_forwards(self):
-        alias = ROOT / "private_dot_ssh/private_config.d/private_00-shoulder-nuc"
-        out = subprocess.run(["ssh", "-F", str(alias), "-G", "shoulder-nuc"], capture_output=True, text=True)
-        if out.returncode != 0:
-            self.skipTest("ssh -G unavailable")
-        options = {line.split(" ", 1)[0]: line.split(" ", 1)[1] for line in out.stdout.splitlines() if " " in line}
-        self.assertEqual((options["hostname"], options["user"]), ("nuc.lan", "spencer"))
-        self.assertEqual(options["exitonforwardfailure"], "yes")
-        self.assertEqual(options["batchmode"], "yes")
-        self.assertEqual(options["identityagent"], "none")
-        self.assertEqual(options["streamlocalbindmask"], "0177")
-        self.assertFalse([k for k in options if k.endswith("forward") and k != "exitonforwardfailure"])
 
 
 if __name__ == "__main__":

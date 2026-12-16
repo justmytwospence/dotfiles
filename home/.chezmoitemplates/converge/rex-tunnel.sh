@@ -2,7 +2,7 @@
 converge_rex_tunnel() {
     local label=com.spencerboucher.rex-nuc-tunnel domain="gui/$(id -u)" key i
     local plist="$HOME/Library/LaunchAgents/$label.plist" wrapper="$HOME/.local/bin/rex-nuc-tunnel"
-    local ssh_config="$HOME/.ssh/config.d/00-rex-nuc"
+    local ssh_config="$HOME/.ssh/config.d/00-plain-keys"
     [ -f "$HOME/.ssh/nuc_ed25519" ] && [ -f "$plist" ] && [ -x "$wrapper" ] && [ -f "$ssh_config" ] || {
         echo "rex: tunnel definition or ~/.ssh/nuc_ed25519 missing; see docs/rex.md" >&2; return 1;
     }

@@ -8,7 +8,26 @@ Host github.com
     IdentitiesOnly yes
     IdentityAgent none
 
-Host nuc nuc-mdns nuc-lan nuc-root
+Host nuc nuc-mdns nuc-lan nuc-root nuc-direct
     IdentityFile ~/.ssh/nuc_ed25519
     IdentitiesOnly yes
     IdentityAgent none
+
+# The NUC for scripts and tunnels: no configured forwards (the hand-kept `nuc` adds two,
+# which ExitOnForwardFailure would trip on whenever another session holds them), no
+# prompts, no connection sharing. A caller adds exactly the forward it needs on its own
+# command line (rex-nuc-tunnel's -L, agent-shoulder's -R), never another Host alias.
+Host nuc-direct
+    HostName nuc.lan
+    User spencer
+    BatchMode yes
+    StrictHostKeyChecking yes
+    ControlMaster no
+    ControlPath none
+    ExitOnForwardFailure yes
+    ConnectTimeout 10
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
+    StreamLocalBindMask 0177
+
+Host *

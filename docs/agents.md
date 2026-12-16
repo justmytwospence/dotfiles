@@ -141,6 +141,16 @@ reaches all five.
   on each host; on the NUC, forward the callback port or paste the final
   `http://127.0.0.1:...` URL back.
 
+## SSH to the NUC
+
+Two connections, one key (`home/private_dot_ssh/private_config.d/private_00-plain-keys`,
+Macs): the hand-kept `nuc` in `~/.ssh/config` is for people, with its reverse forwards
+(cc-clip, claude-notify) and longer keepalive; `nuc-direct` is for scripts and tunnels:
+the same host and key with no configured forwards, batch mode, strict host keys, no
+connection sharing and `ExitOnForwardFailure`. A tool that needs a forward asks for it on
+its own command line (`rex-nuc-tunnel`'s `-L`, `agent-shoulder share`'s `-R`); a new tool
+does the same, never another Host alias.
+
 ## Browsers
 
 | Need | Tool |
@@ -175,13 +185,11 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
 - **NUC:** `agent-shoulder pair` on the NUC records a single-use request (10 minutes) and
   prints `agent-shoulder share <id>` for the user to run on a Mac. The Mac asks the NUC
   for the project (`resolve`), starts the share like `start`, then opens
-  `ssh -R <socket>:127.0.0.1:<port> shoulder-nuc '~/.local/bin/agent-shoulder receive <id>'`
+  `ssh -T -R <socket>:127.0.0.1:<port> nuc-direct '~/.local/bin/agent-shoulder receive <id>'`
   and sends the share code over stdin. The forwarded socket lives in the request's private
   directory on the NUC; only the agent listener is forwarded, never shoulder's control
-  socket. `shoulder-nuc` (`home/private_dot_ssh/private_config.d/private_00-shoulder-nuc`,
-  Macs) is the NUC without the `nuc` alias's reverse forwards, which would trip
-  `ExitOnForwardFailure`. The user's Ctrl-C in `share`, `agent-shoulder stop <id>` on the
-  NUC, or the pair ending closes all of it.
+  socket. The user's Ctrl-C in `share`, `agent-shoulder stop <id>` on the NUC, or the pair
+  ending closes all of it.
 - **Boundaries:** separate profiles keep projects' sign-ins apart and per-session tabs
   keep agents out of each other's way. Sessions of one project share its cookies and
   storage, and everything runs as the same Unix user: it is not a sandbox. The NUC never

@@ -48,7 +48,7 @@ PROJECTS = os.path.join(HOME, "Projects")
 SHOULDER = os.path.join(HOME, ".local", "bin", "shoulder")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 SSH = "ssh"
-NUC_ALIAS = "shoulder-nuc"
+NUC_ALIAS = "nuc-direct"  # ~/.ssh/config.d/00-plain-keys: no configured forwards
 NUC_HELPER = "~/.local/bin/agent-shoulder"
 IS_MAC = sys.platform == "darwin"
 
@@ -357,14 +357,12 @@ def revoke(session, port):
 
 
 def ssh_receive_argv(remote_socket, port, session):
-    return [SSH, "-S", "none", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-            "-R", "%s:127.0.0.1:%d" % (remote_socket, port), NUC_ALIAS,
+    return [SSH, "-T", "-R", "%s:127.0.0.1:%d" % (remote_socket, port), NUC_ALIAS,
             "%s receive %s" % (NUC_HELPER, session)]
 
 
 def ssh_resolve_argv(session):
-    return [SSH, "-S", "none", "-T", "-o", "BatchMode=yes", NUC_ALIAS, "%s resolve %s" % (NUC_HELPER, session)]
+    return [SSH, "-T", NUC_ALIAS, "%s resolve %s" % (NUC_HELPER, session)]
 
 
 def stop_process(proc, group=True):

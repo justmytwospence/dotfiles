@@ -48,10 +48,7 @@ Library
 # GitHub and NUC use plain keys, not the Bitwarden agent
 .ssh/config.d/00-plain-keys
 # The Macs' private SSH forward to the NUC Rex server
-.ssh/config.d/00-rex-nuc
 .local/bin/rex-nuc-tunnel
-# The Macs' SSH alias that forwards an agent-shoulder share to the NUC
-.ssh/config.d/00-shoulder-nuc
 # Publishing alias for reports.spencerboucher.com (bio-discovery pre-push hook)
 .ssh/config.d/reports-publish
 raycast-scripts

@@ -36,7 +36,7 @@ HOME = Path.home()
 STATE_ROOT = HOME / ".cache/agent-shoulder"
 PROFILES = HOME / "Library/Application Support/Agent Shoulder/profiles"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-NUC = "shoulder-nuc"
+NUC = "nuc-direct"
 
 LAUNCHER = """import importlib.machinery, importlib.util, sys
 spec = importlib.util.spec_from_loader("agent_shoulder", importlib.machinery.SourceFileLoader("agent_shoulder", %r))

@@ -3,7 +3,9 @@
 Rex runs alongside Herdr; this setup does not migrate or retire Herdr or other tools.
 The NUC runs a personal user service as `spencer`, listening only on the private Unix
 socket `/run/user/1000/rex/server.sock`. Each Mac connects through its own launchd-supervised
-SSH tunnel (`rex-nuc`) over the existing WireGuard network. There is no new network listener.
+SSH tunnel (`~/.local/bin/rex-nuc-tunnel`: `ssh -NT -L <local socket>:<NUC socket> nuc-direct`,
+the forward-free NUC connection in docs/agents.md "SSH to the NUC") over the existing
+WireGuard network. There is no new network listener.
 WireGuard, the existing SSH key and a trusted NUC host key are prerequisites. If the network
 is down, launchd retries; the NUC sessions continue independently.
 
