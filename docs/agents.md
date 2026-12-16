@@ -53,6 +53,9 @@ reaches all five.
   (`*-mcp` in homelab) must allowlist that redirect URI. Claude Desktop gets remote servers from claude.ai's
   connectors (Settings > Connectors), not from this repo: the homelab servers need a
   pre-registered OAuth client, which no stdio bridge (mcp-proxy, mcp-remote) can use.
+- **Browsers** ("Browsers" below): agents drive a project's own Chrome on a Mac through
+  `agent-shoulder`; `telebrowser` is the NUC's fallback; `chrome_live` is an isolated,
+  temporary Chrome for DevTools work; nothing drives the personal Chrome.
 - **Settings the harnesses rewrite**: `~/.claude/settings.json`,
   `~/.codex/hooks.json`, `~/.gemini/antigravity-cli/settings.json`,
   `~/.gemini/config/hooks.json` and `~/.pi/agent/settings.json` are merges of
@@ -137,6 +140,66 @@ reaches all five.
   Antigravity's terms. The sign-in is bound to the machine that made it, so sign in
   on each host; on the NUC, forward the callback port or paste the final
   `http://127.0.0.1:...` URL back.
+
+## Browsers
+
+| Need | Tool |
+|---|---|
+| Click through or check a real page, sign-ins, sites with no API (Mac or NUC agent) | `agent-shoulder` and the `shoulder` skill |
+| Unattended NUC work, or downloads that must land on the NUC | `telebrowser` MCP (NUC only) |
+| DevTools depth (traces, Lighthouse) on pages without a sign-in (Mac agent) | `chrome_live` MCP, `--isolated` |
+| Mockups and pages an agent made | terminal-browser |
+| Just show the user a page | `open -a "Google Chrome" <url>` on a Mac; a `nuc.lan` link from the NUC |
+
+**agent-shoulder** (`home/dot_local/bin/executable_agent-shoulder`, Macs and NUC) wraps
+[shoulder](https://github.com/boldsoftware/shoulder) (`~/.local/bin/shoulder`, Macs only,
+a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi external).
+
+- **Profiles:** each project has its own Chrome profile on each Mac, in
+  `~/Library/Application Support/Agent Shoulder/profiles/<project>`: `project-<repo>` for
+  `~/Projects/<repo>` and its worktrees, `repo-<hash>` for any other repository
+  (submodules included), and a throwaway in the session's state directory outside git.
+  Profiles never sync between Macs: sign in once per project per Mac, in that project's
+  window, when an agent asks. They are not backed up on purpose (live session cookies).
+- **Sessions:** `agent-shoulder start` (Mac) starts or reuses the project's Chrome
+  (`--user-data-dir` on its profile, `--remote-debugging-port=0`), then runs
+  `shoulder browser -y -t localhost -tabs new` with `SHOULDER_CHROME_DIR` on that profile,
+  so the session gets one new tab and sees only it and the tabs it opens. It prints
+  `ready <id> <project>` once shoulder's own state shows the tab, and stops on
+  `agent-shoulder stop <id>`, a signal, the end of the share or the Chrome quitting. The
+  share line (a capability URL) stays in `~/.cache/agent-shoulder/<id>/state.json`
+  (0600, in a 0700 directory); agents call `agent-shoulder get|post <id> <endpoint>`,
+  limited to the browser endpoints and to the project that started the session. Stopping
+  quits that share's shoulder server and removes its state; the project's Chrome keeps
+  running for the next session and for the user.
+- **NUC:** `agent-shoulder pair` on the NUC records a single-use request (10 minutes) and
+  prints `agent-shoulder share <id>` for the user to run on a Mac. The Mac asks the NUC
+  for the project (`resolve`), starts the share like `start`, then opens
+  `ssh -R <socket>:127.0.0.1:<port> shoulder-nuc '~/.local/bin/agent-shoulder receive <id>'`
+  and sends the share code over stdin. The forwarded socket lives in the request's private
+  directory on the NUC; only the agent listener is forwarded, never shoulder's control
+  socket. `shoulder-nuc` (`home/private_dot_ssh/private_config.d/private_00-shoulder-nuc`,
+  Macs) is the NUC without the `nuc` alias's reverse forwards, which would trip
+  `ExitOnForwardFailure`. The user's Ctrl-C in `share`, `agent-shoulder stop <id>` on the
+  NUC, or the pair ending closes all of it.
+- **Boundaries:** separate profiles keep projects' sign-ins apart and per-session tabs
+  keep agents out of each other's way. Sessions of one project share its cookies and
+  storage, and everything runs as the same Unix user: it is not a sandbox. The NUC never
+  reaches a Mac except through a share the user started.
+- **Recovery:** Ctrl-C ends a `share`. To quit a project's Chrome, use Cmd-Q in one of its
+  windows (a separate Chrome app instance with its own Dock icon and none of the personal
+  sign-ins), never in the personal Chrome; the next session starts it again. A project Chrome started without remote debugging makes
+  `start` refuse until it is quit. Stale state goes away on the next `start`, `share` or
+  `pair`.
+- **Checks:** `bin/test test_agent_shoulder` (fakes, no browser). `bin/smoke-agent-shoulder`
+  is live and opt-in: `--binary <download>` before landing a change (local checks with the
+  checkout's helper), `--installed` after landing (adds the NUC round trip). It opens real
+  Chrome windows on disposable profiles and removes them.
+- **Pin bump:** take the release's `shoulder_darwin_arm64` and `shoulder_darwin_amd64`
+  digests (`gh api repos/boldsoftware/shoulder/releases/tags/<tag> --jq '.assets[]|[.name,.digest]'`),
+  update `shoulder` in `.chezmoidata/macos-tools.json`, check the share line and the
+  agent API against the new release's `guide.go` and `main.go`, run
+  `bin/smoke-agent-shoulder --binary <download>`, then land.
 
 ## Bitwarden credentials
 

@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""bin/smoke-agent-shoulder: live, opt-in check of agent-shoulder with real Chrome (Macs only).
+
+  bin/smoke-agent-shoulder --binary PATH   before landing: this checkout's helper with a
+                                           downloaded shoulder (checked against the pin);
+                                           local checks only
+  bin/smoke-agent-shoulder --installed     after landing: the installed helper and shoulder,
+                                           plus a NUC pair/share/get/post/stop round trip
+
+It opens real Chrome windows. Projects are disposable repositories outside ~/Projects, so
+their profiles are fresh repo-<hash> ones, removed at the end with the Chromes it started;
+pages are a loopback fixture. Chrome keeps the real HOME: it stalls under a temporary one.
+Nothing here runs in bin/test or bin/check.
+"""
+import argparse
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import platform
+import queue
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+HELPER_SOURCE = ROOT / "home/dot_local/bin/executable_agent-shoulder"
+PIN = json.loads((ROOT / "home/.chezmoidata/macos-tools.json").read_text())["shoulder"]
+HOME = Path.home()
+STATE_ROOT = HOME / ".cache/agent-shoulder"
+PROFILES = HOME / "Library/Application Support/Agent Shoulder/profiles"
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+NUC = "shoulder-nuc"
+
+LAUNCHER = """import importlib.machinery, importlib.util, sys
+spec = importlib.util.spec_from_loader("agent_shoulder", importlib.machinery.SourceFileLoader("agent_shoulder", %r))
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.SHOULDER = %r
+sys.exit(m.main(sys.argv[1:]))
+"""
+
+failures = []
+
+
+def check(name, ok, detail=""):
+    print("%s %s%s" % ("PASS" if ok else "FAIL", name, "" if ok or not detail else ": " + str(detail)[:300]), flush=True)
+    if not ok:
+        failures.append(name)
+    return ok
+
+
+class Fixture(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        marker = self.path.strip("/") or "root"
+        body = ("<title>%s</title><h1 id=m>marker-%s</h1>" % (marker, marker)).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def read_line(proc, timeout):
+    """The next stdout line of proc, or None after timeout."""
+    box = queue.Queue()
+    threading.Thread(target=lambda: box.put(proc.stdout.readline().decode()), daemon=True).start()
+    try:
+        return box.get(timeout=timeout)
+    except queue.Empty:
+        return None
+
+
+class Smoke:
+    def __init__(self, helper):
+        self.helper = helper
+        self.procs = []
+        self.projects = set()
+        self.tmp = Path(tempfile.mkdtemp(prefix="as-smoke."))
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.fixture = "http://127.0.0.1:%d" % self.server.server_address[1]
+
+    def repo(self, name):
+        path = self.tmp / name
+        path.mkdir()
+        subprocess.run(["git", "init", "-q", str(path)], check=True)
+        return path
+
+    def start(self, cwd):
+        proc = subprocess.Popen(self.helper + ["start"], cwd=cwd, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.procs.append(proc)
+        line = read_line(proc, 60) or ""
+        if not line.startswith("ready "):
+            proc.terminate()
+            raise SystemExit("start did not get ready: %r %s" % (line, proc.stderr.read().decode()[-500:]))
+        _, sid, project = line.split()
+        self.projects.add(project)
+        return proc, sid, project
+
+    def call(self, cwd, verb, sid, endpoint, body=None, remote=None):
+        argv = self.helper + [verb, sid, endpoint]
+        if remote:
+            argv = ["ssh", "-T", NUC, "cd %s && ~/.local/bin/agent-shoulder %s %s '%s'" % (remote, verb, sid, endpoint)]
+        out = subprocess.run(argv, cwd=cwd, input=(body or "").encode(), capture_output=True, timeout=150)
+        return out.returncode, out.stdout.decode(errors="replace"), out.stderr.decode(errors="replace")
+
+    def state(self, cwd, sid, remote=None):
+        rc, out, err = self.call(cwd, "get", sid, "state", remote=remote)
+        return json.loads(out) if rc == 0 else {"error": err.strip()}
+
+    def stop(self, cwd, sid, proc=None, remote=None):
+        argv = self.helper + ["stop", sid]
+        if remote:
+            argv = ["ssh", "-T", NUC, "cd %s && ~/.local/bin/agent-shoulder stop %s" % (remote, sid)]
+        rc = subprocess.run(argv, cwd=cwd, capture_output=True, timeout=60).returncode
+        if proc is not None:
+            try:
+                proc.wait(15)
+            except subprocess.TimeoutExpired:
+                return False
+        return rc == 0
+
+    @staticmethod
+    def share_port(sid):
+        try:
+            return json.loads((STATE_ROOT / sid / "state.json").read_text()).get("port")
+        except (OSError, ValueError):
+            return None
+
+    @staticmethod
+    def port_closed(port):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            return False
+        except OSError:
+            return True
+
+    def quit_chrome(self, project):
+        """Quit the Chrome this run started on project's profile; True once it is gone."""
+        profile = PROFILES / project
+        try:
+            pid = int(os.readlink(profile / "SingletonLock").rpartition("-")[2])
+        except (OSError, ValueError):
+            return True
+        args = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True).stdout
+        if not (args.startswith(CHROME + " ") and "--user-data-dir=%s " % profile in args + " "):
+            return True
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            time.sleep(0.2)
+        return False
+
+    def local(self):
+        a_dir, b_dir = self.repo("a"), self.repo("b")
+        a1, s_a1, p_a = self.start(a_dir)
+        a2, s_a2, p_a2 = self.start(a_dir)
+        b1, s_b1, p_b = self.start(b_dir)
+        check("one project per repository", p_a == p_a2 and p_a != p_b and p_a.startswith("repo-"), (p_a, p_a2, p_b))
+        sessions = {"a1": (a_dir, s_a1), "a2": (a_dir, s_a2), "b1": (b_dir, s_b1)}
+        for name, (cwd, sid) in sessions.items():
+            rc, _, err = self.call(cwd, "post", sid, "navigate", self.fixture + "/" + name)
+            check("navigate " + name, rc == 0, err)
+        for name, (cwd, sid) in sessions.items():
+            urls = [t.get("url") for t in self.state(cwd, sid).get("tabs", [])]
+            check("%s sees only its own tab" % name, urls == [self.fixture + "/" + name], urls)
+            rc, page, _ = self.call(cwd, "get", sid, "page")
+            others = [o for o in sessions if o != name and "marker-" + o in page]
+            check("%s reads its own page" % name, rc == 0 and "marker-" + name in page and not others, page[:200])
+        js = '(localStorage.setItem("k", "A"), localStorage.getItem("k"))'
+        check("set storage in a1", '"A"' in self.call(a_dir, "post", s_a1, "js", js)[1])
+        check("a2 shares a1's storage (same project)", '"A"' in self.call(a_dir, "post", s_a2, "js", 'localStorage.getItem("k")')[1])
+        check("b1 does not (other project)", "null" in self.call(b_dir, "post", s_b1, "js", 'localStorage.getItem("k")')[1])
+        rc, _, err = self.call(a_dir, "post", s_a1, "open", self.fixture + "/a1-popup")
+        check("a1 opens a tab", rc == 0, err)
+        counts = [len(self.state(cwd, sid).get("tabs", [])) for cwd, sid in sessions.values()]
+        check("a tab a1 opened stays a1's", counts == [2, 1, 1], counts)
+        port = self.share_port(s_a1)
+        check("stop a1", self.stop(a_dir, s_a1, a1))
+        check("a1's share is revoked", bool(port) and self.port_closed(port), port)
+        check("a1's session is gone", "error" in self.state(a_dir, s_a1))
+        check("a2 survives a1's stop", self.state(a_dir, s_a2).get("shared") is True)
+        check("another project cannot use a2", "another project" in self.state(b_dir, s_a2).get("error", ""))
+        check("stop a2 and b1", self.stop(a_dir, s_a2, a2) and self.stop(b_dir, s_b1, b1))
+        check("quit a's Chrome", self.quit_chrome(p_a))
+        a3, s_a3, _ = self.start(a_dir)
+        self.call(a_dir, "post", s_a3, "navigate", self.fixture + "/a3")
+        check("a's storage survives a relaunch", '"A"' in self.call(a_dir, "post", s_a3, "js", 'localStorage.getItem("k")')[1])
+        check("stop a3", self.stop(a_dir, s_a3, a3))
+
+    def nuc(self):
+        remote = subprocess.run(["ssh", "-T", NUC, "d=$(mktemp -d /tmp/as-smoke.XXXXXX) && git init -q \"$d\" && echo \"$d\""],
+                                capture_output=True, text=True, timeout=30).stdout.strip()
+        if not check("NUC scratch repository", remote.startswith("/tmp/as-smoke.")):
+            return
+        self.remote = remote
+        pair = subprocess.Popen(["ssh", "-T", NUC, "cd %s && exec ~/.local/bin/agent-shoulder pair" % remote],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.procs.append(pair)
+        first = (read_line(pair, 30) or "").split()
+        if not check("NUC pair request", first[:1] == ["pending"], first):
+            return
+        sid, project = first[1], first[2]
+        self.projects.add(project)
+        read_line(pair, 5)
+        share = subprocess.Popen(self.helper + ["share", sid], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, cwd=self.tmp)
+        self.procs.append(share)
+        lines = [read_line(share, 60) or "", read_line(share, 60) or ""]
+        check("Mac share gets ready", any(l.startswith("ready " + sid) for l in lines), lines)
+        check("NUC pair gets ready", (read_line(pair, 30) or "").split()[:2] == ["ready", sid])
+        check("NUC sees the shared tab", self.state(None, sid, remote=remote).get("shared") is True)
+        rc, _, err = self.call(None, "post", sid, "navigate", self.fixture + "/from-nuc", remote=remote)
+        check("NUC navigates the Mac's tab", rc == 0, err)
+        rc, page, _ = self.call(None, "get", sid, "page", remote=remote)
+        check("NUC reads the page", "marker-from-nuc" in page, page[:200])
+        rc, _, err = self.call(None, "get", sid, "state", remote="/tmp")
+        check("another NUC project cannot use it", rc == 1 and "another project" in err, err)
+        check("NUC stop", self.stop(None, sid, remote=remote))
+        try:
+            share.wait(20)
+            pair.wait(20)
+        except subprocess.TimeoutExpired:
+            pass
+        check("Mac share ends", share.poll() is not None)
+        check("NUC pair ends", pair.poll() is not None)
+        check("the stopped share is unusable", "error" in self.state(None, sid, remote=remote))
+        leftover = subprocess.run(["ssh", "-T", NUC, "test -e ~/.cache/agent-shoulder/%s && echo left" % sid],
+                                  capture_output=True, text=True).stdout.strip()
+        check("NUC state removed", leftover == "")
+
+    def cleanup(self):
+        for proc in self.procs:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(15)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        for project in sorted(self.projects):
+            if not project.startswith(("repo-", "scratch-")):
+                print("keeping profile %s (not this run's)" % project)
+                continue
+            if self.quit_chrome(project):
+                shutil.rmtree(PROFILES / project, ignore_errors=True)
+            else:
+                print("could not quit the Chrome on %s; its profile stays" % project)
+        if getattr(self, "remote", None):
+            subprocess.run(["ssh", "-T", NUC, "rm -rf '%s'" % self.remote], timeout=30)
+        self.server.shutdown()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--binary", help="a downloaded shoulder_darwin_<arch> to test the checkout's helper with")
+    mode.add_argument("--installed", action="store_true", help="the installed helper and shoulder, plus the NUC")
+    args = parser.parse_args()
+    if sys.platform != "darwin":
+        raise SystemExit("agent-shoulder runs Chrome on the Macs")
+    arch = {"x86_64": "amd64"}.get(platform.machine(), platform.machine())
+    if args.binary:
+        binary = os.path.abspath(args.binary)
+        if sha256(binary) != PIN["sha256"].get(arch):
+            raise SystemExit("%s does not match the pinned shoulder %s for %s" % (binary, PIN["tag"], arch))
+        launcher = Path(tempfile.mkdtemp(prefix="as-launch.")) / "agent-shoulder.py"
+        launcher.write_text(LAUNCHER % (str(HELPER_SOURCE), binary))
+        helper = [sys.executable, str(launcher)]
+    else:
+        version = subprocess.run([str(HOME / ".local/bin/shoulder"), "version"], capture_output=True, text=True).stdout
+        if version.split()[-1:] != [PIN["tag"].lstrip("v")]:
+            raise SystemExit("installed shoulder is %r, not the pinned %s" % (version.strip(), PIN["tag"]))
+        helper = [str(HOME / ".local/bin/agent-shoulder")]
+    smoke = Smoke(helper)
+    try:
+        smoke.local()
+        if args.installed:
+            smoke.nuc()
+    finally:
+        smoke.cleanup()
+        if args.binary:
+            shutil.rmtree(launcher.parent, ignore_errors=True)
+    print("%d failed: %s" % (len(failures), ", ".join(failures)) if failures else "all passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

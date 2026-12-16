@@ -106,6 +106,21 @@ url = "https://github.com/justmytwospence/aac-touchid/releases/download/{{ .aacT
 checksum.sha256 = {{ get .aacTouchid.sha256 .chezmoi.arch | quote }}
 path = "aac-touchid"
 executable = true
+{{- if hasPrefix "mac-" .host }}
+
+# shoulder (boldsoftware/shoulder): shares a new tab of a project's agent Chrome with one
+# agent session; ~/.local/bin/agent-shoulder drives it (docs/agents.md "Browsers"). Pinned
+# in .chezmoidata/macos-tools.json; bump the tag and both checksums together.
+{{- if not (hasKey .shoulder.sha256 .chezmoi.arch) }}
+{{-   fail (printf "shoulder has no pinned macOS build for %s" .chezmoi.arch) }}
+{{- end }}
+
+[".local/bin/shoulder"]
+type = "file"
+url = "https://github.com/boldsoftware/shoulder/releases/download/{{ .shoulder.tag }}/shoulder_darwin_{{ .chezmoi.arch }}"
+checksum.sha256 = {{ get .shoulder.sha256 .chezmoi.arch | quote }}
+executable = true
+{{- end }}
 {{- end }}
 
 {{ if eq .host "mac-pro" -}}

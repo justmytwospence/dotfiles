@@ -1,9 +1,15 @@
 ---
 name: telebrowser
-description: "Use a real, headful Chromium on the NUC that the user can see and sign in to: for sites with no API, logins, captchas, 2FA or passkeys, account data exports (Google Takeout, Facebook, iCloud), and long downloads. Each project (git repository) gets its own persistent browser profile, so a sign-in in one project is never visible to another. Drive it with the telebrowser MCP tools; hand off to the user with browser_handoff."
+description: "The NUC's fallback browser: a headful Chromium on the NUC with a persistent profile per project, for work that must run unattended, when no Mac can share a tab (shoulder), or when downloads must land on the NUC (account exports such as Google Takeout, long downloads). Drive it with the telebrowser MCP tools; hand off to the user with browser_handoff."
 ---
 
 # Telebrowser
+
+On the NUC, prefer shoulder (`agent-shoulder pair`, load its skill): the user shares a tab of
+the project's Chrome on a Mac. Use telebrowser when that does not fit: the user is away and
+the work must run unattended, or files must land on the NUC. Its profiles are separate from
+the Macs' project profiles, so a sign-in in one is not in the other. Never repeat an action
+that may already have happened in the other browser.
 
 Every project on the NUC has its own Chromium on a shared desktop. The project is the
 main checkout's directory name (worktrees share it); outside a git repository it is

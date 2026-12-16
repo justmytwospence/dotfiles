@@ -104,7 +104,7 @@
       "hosts": ["nuc"],
       "command": "telebrowser",
       "args": ["mcp"],
-      "description": "Real Chromium for this project on the NUC, with its own persistent profile (logins survive): pages, DOM, console, network, downloads. Use browser_handoff when a human must sign in, pass a captcha or 2FA. NUC only."
+      "description": "NUC fallback browser: a Chromium for this project on the NUC with its own persistent profile, for unattended work or downloads that must land on the NUC; prefer agent-shoulder (shoulder skill) when the user can share a tab from a Mac. Pages, DOM, console, network, downloads; browser_handoff when a human must sign in. Load the telebrowser skill first. NUC only."
     },
     "mobile": {
       "hosts": ["mac-pro", "mac-air"],
@@ -125,14 +125,13 @@
         "/tmp",
         "-y",
         "chrome-devtools-mcp@1.15.0",
-        "--autoConnect",
-        "--experimentalIncludeAllPages=true",
+        "--isolated",
         "--categoryEmulation=false",
         "--redactNetworkHeaders",
         "--no-usage-statistics",
         "--no-performance-crux"
       ],
-      "description": "The user's own running Chrome on this Mac (logged-in profile): show and click through real apps, demos, previews and dev servers in a tab you open with new_page, and read their console and network. Load the chrome-live skill first. Needs remote debugging on at chrome://inspect/#remote-debugging; Chrome asks to allow each connection. Macs only."
+      "description": "A temporary, isolated Chrome on this Mac (its own throwaway profile, signed in to nothing; never the user's or a project's Chrome) for DevTools work: performance traces, Lighthouse, console and network of dev servers and public pages. Load the chrome-live skill first; for signed-in or project pages use agent-shoulder (shoulder skill). Macs only."
     }
   }
 }

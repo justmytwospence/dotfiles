@@ -3,5 +3,12 @@
     "version": "0.13.15",
     "installerSha256": "5a0906a450d34d1fe2a5436538ca85129d0bd906a358aad064e0a4936ea4c277",
     "teamId": "2DC432GLL2"
+  },
+  "shoulder": {
+    "tag": "v0.14.960615056",
+    "sha256": {
+      "arm64": "43b5ec9c8749c30150906e17a195a4b8de9cc5bf4498959b42d445b318c0bc22",
+      "amd64": "66dc6417060b2ec97f58dea8b709be23c857a31871c10482648acdcdad144378"
+    }
   }
 }

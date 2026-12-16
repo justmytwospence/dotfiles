@@ -50,6 +50,8 @@ Library
 # The Macs' private SSH forward to the NUC Rex server
 .ssh/config.d/00-rex-nuc
 .local/bin/rex-nuc-tunnel
+# The Macs' SSH alias that forwards an agent-shoulder share to the NUC
+.ssh/config.d/00-shoulder-nuc
 # Publishing alias for reports.spencerboucher.com (bio-discovery pre-push hook)
 .ssh/config.d/reports-publish
 raycast-scripts
@@ -101,6 +103,9 @@ raycast-scripts/local-models-unload.sh
 # The Include that reads ~/.ssh/config.d (NUC and Macs)
 .ssh/config
 .ssh/config.d
+# agent-shoulder: per-project agent Chrome on the Macs, reached from the NUC
+.local/bin/agent-shoulder
+.agents/skills/shoulder
 {{- end }}
 
 {{ if ne .host "agentbox-box" -}}

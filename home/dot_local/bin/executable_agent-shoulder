@@ -1,0 +1,848 @@
+#!/usr/bin/env python3
+"""agent-shoulder: give an agent its own tab in a per-project Chrome, through shoulder.
+
+Each project (the main checkout under ~/Projects, worktrees included) has its own
+persistent Chrome profile on each Mac, separate from the user's personal Chrome. Every
+agent session gets a fresh tab in it through a `shoulder browser -tabs new` share and
+sees only that tab and the tabs it opens. A NUC agent asks for a share with `pair`; the
+user runs `agent-shoulder share <id>` on a Mac, which forwards that one share to the NUC
+over SSH. Share codes stay in private state files; agents call the browser with
+`agent-shoulder get|post <id> <endpoint>`.
+
+  agent-shoulder start              (Mac) share a new tab of this project's Chrome; runs until stopped
+  agent-shoulder pair               (NUC) ask for a share from a Mac; runs until stopped
+  agent-shoulder share <id>         (Mac, the user) answer a NUC agent's pair request
+  agent-shoulder get <id> <endpoint>[?query]
+  agent-shoulder post <id> <endpoint>[?query]   (the body comes from stdin)
+  agent-shoulder stop <id>
+
+Both `start` and `pair` print `ready <id> <project>` once the tab is shared. This is
+browser-level separation against accidents, not a sandbox against the same Unix user.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+import queue
+import re
+import secrets
+import select
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+HOME = os.path.expanduser("~")
+STATE_ROOT = os.path.join(HOME, ".cache", "agent-shoulder")
+SHOULDER_SESSIONS = os.path.join(HOME, "Library", "Caches", "shoulder")  # shoulder's own, per share
+PROFILE_ROOT = os.path.join(HOME, "Library", "Application Support", "Agent Shoulder", "profiles")
+PROJECTS = os.path.join(HOME, "Projects")
+SHOULDER = os.path.join(HOME, ".local", "bin", "shoulder")
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+SSH = "ssh"
+NUC_ALIAS = "shoulder-nuc"
+NUC_HELPER = "~/.local/bin/agent-shoulder"
+IS_MAC = sys.platform == "darwin"
+
+PAIR_TTL = 600
+STARTUP_TIMEOUT = 20
+REQUEST_TIMEOUT = 130
+
+SESSION_RE = re.compile(r"[0-9a-f]{32}")
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+PROJECT_RE = re.compile(r"project-[A-Za-z0-9][A-Za-z0-9._-]{0,99}|repo-[0-9a-f]{16}|scratch-[0-9a-f]{32}")
+CODE_RE = re.compile(r"[A-Za-z0-9_-]{8,128}")
+PASTE_RE = re.compile(r"curl -s http://127\.0\.0\.1:(\d{1,5})/([A-Za-z0-9_-]{8,128})/")
+REMOTE_SOCKET_RE = re.compile(r"/home/[a-z_][a-z0-9_-]{0,31}/\.cache/agent-shoulder/([0-9a-f]{32})/s\.sock")
+
+GET = frozenset({"state", "page", "html", "console", "network", "wait", "screenshot"})
+POST = frozenset({"navigate", "click", "type", "key", "scroll", "js", "open", "close", "focus", "dialog"})
+
+now = time.time
+sleep = time.sleep
+
+
+class Fail(Exception):
+    """A short, sanitized error for the user; exits 1."""
+
+
+class Stopped(Exception):
+    """A signal asked this process to stop."""
+
+
+# ---------------------------------------------------------------- private files
+
+def private_dir(path):
+    """Create or check a directory that only this user can use: no symlink, owned, 0700."""
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        pass
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise Fail("%s is not a private directory (a symlink, or not yours)" % tilde(path))
+    if stat.S_IMODE(st.st_mode) != 0o700:
+        os.chmod(path, 0o700)
+    return path
+
+
+def state_root():
+    os.makedirs(os.path.dirname(STATE_ROOT), exist_ok=True)
+    return private_dir(STATE_ROOT)
+
+
+def session_dir(session, create=False):
+    check_session(session)
+    path = os.path.join(state_root(), session)
+    if create:
+        os.mkdir(path, 0o700)
+    return path
+
+
+def write_state(directory, data):
+    path = os.path.join(directory, "state.json")
+    tmp = os.path.join(directory, ".state.%s" % secrets.token_hex(4))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def read_state(directory):
+    path = os.path.join(directory, "state.json")
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
+            or stat.S_IMODE(st.st_mode) & 0o077 or st.st_size > 65536):
+        raise Fail("refusing an untrusted state file in %s" % tilde(directory))
+    with open(path) as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise Fail("malformed state in %s" % tilde(directory))
+    return data
+
+
+def load(session):
+    directory = session_dir(session)
+    if not os.path.isdir(directory):
+        return directory, None
+    private_dir(directory)
+    return directory, read_state(directory)
+
+
+def check_session(session):
+    if not isinstance(session, str) or not SESSION_RE.fullmatch(session):
+        raise Fail("not a session id: expected 32 hex characters")
+
+
+def tilde(path):
+    return "~" + path[len(HOME):] if path.startswith(HOME + os.sep) else path
+
+
+def alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+# ---------------------------------------------------------------- projects
+
+def git_common_dir(cwd):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        out = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             env=env, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0 or not out.stdout.strip():
+        return None
+    return os.path.realpath(out.stdout.strip())
+
+
+def project_key(cwd):
+    """The project of cwd: project-<repo> for ~/Projects/<repo> and its worktrees, repo-<hash>
+    for another repository (a submodule is its own), None outside git (scratch)."""
+    common = git_common_dir(cwd)
+    if common is None:
+        return None
+    parent, base = os.path.split(common)
+    projects = os.path.realpath(PROJECTS)
+    name = os.path.basename(parent)
+    if base == ".git" and os.path.dirname(parent) == projects and NAME_RE.fullmatch(name):
+        return "project-" + name
+    return "repo-" + hashlib.sha256(common.encode()).hexdigest()[:16]
+
+
+def identity(session):
+    """(project, cwd) for a new session started here."""
+    cwd = os.path.realpath(os.getcwd())
+    return project_key(cwd) or "scratch-" + session, cwd
+
+
+def check_owner(state):
+    """Requests and stops come from the project that started the session."""
+    cwd = os.path.realpath(os.getcwd())
+    project = state.get("project", "")
+    if project.startswith("scratch-"):
+        ok = state.get("cwd") == cwd
+    else:
+        ok = project_key(cwd) == project
+    if not ok:
+        raise Fail("this session belongs to another project (%s)" % project)
+
+
+# ---------------------------------------------------------------- Chrome
+
+def devtools_port(profile):
+    """The port of the Chrome running on profile with remote debugging, verified, or None."""
+    try:
+        words = open(os.path.join(profile, "DevToolsActivePort")).read().split()
+    except OSError:
+        return None
+    if len(words) < 2 or not words[0].isdigit() or not words[1].startswith("/devtools/browser/"):
+        return None
+    port = int(words[0])
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        conn.request("GET", "/json/version")
+        resp = conn.getresponse()
+        info = json.loads(resp.read() or b"{}") if resp.status == 200 else {}
+        conn.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    if info.get("webSocketDebuggerUrl") != "ws://127.0.0.1:%d%s" % (port, words[1]):
+        return None
+    return port
+
+
+def chrome_pid(profile):
+    """The pid of the live Chrome holding profile (SingletonLock), or None."""
+    try:
+        target = os.readlink(os.path.join(profile, "SingletonLock"))
+    except OSError:
+        return None
+    pid = target.rpartition("-")[2]
+    return int(pid) if pid.isdigit() and alive(int(pid)) else None
+
+
+def owns(pid, profile):
+    """Whether pid is our Chrome, started on exactly this profile."""
+    out = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True)
+    args = out.stdout.strip() + " "
+    return args.startswith(CHROME + " ") and (" --user-data-dir=%s " % profile) in args
+
+
+def ensure_chrome(profile, project):
+    """Reuse the live Chrome on profile, or start one. Returns (port, Popen or None)."""
+    lock_dir = private_dir(os.path.join(state_root(), "locks"))
+    with open(os.path.join(lock_dir, project + ".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pid = chrome_pid(profile)
+        if pid is not None:
+            if not owns(pid, profile):
+                raise Fail("another program holds %s's profile; quit it and retry" % project)
+            port = devtools_port(profile)
+            if port is None:
+                raise Fail("%s's Chrome is running without remote debugging; quit it and retry" % project)
+            return port, None
+        if not os.path.exists(CHROME):
+            raise Fail("Google Chrome is not installed at %s" % CHROME)
+        try:
+            os.unlink(os.path.join(profile, "DevToolsActivePort"))
+        except FileNotFoundError:
+            pass
+        proc = subprocess.Popen(
+            [CHROME, "--user-data-dir=" + profile, "--remote-debugging-port=0", "--no-first-run",
+             "--no-default-browser-check", "about:blank"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        deadline = now() + STARTUP_TIMEOUT
+        while now() < deadline:
+            port = devtools_port(profile)
+            if port is not None:
+                return port, proc
+            if proc.poll() is not None:
+                raise Fail("%s's Chrome exited while starting" % project)
+            sleep(0.2)
+        stop_process(proc)
+        raise Fail("%s's Chrome did not open remote debugging in time" % project)
+
+
+def profile_for(project, directory):
+    if project.startswith("scratch-"):
+        return private_dir(os.path.join(directory, "profile"))
+    os.makedirs(os.path.dirname(PROFILE_ROOT), exist_ok=True)
+    private_dir(PROFILE_ROOT)
+    return private_dir(os.path.join(PROFILE_ROOT, project))
+
+
+# ---------------------------------------------------------------- shoulder
+
+def redact(text, code=None, port=None):
+    if code:
+        text = text.replace(code, "<share>")
+    if port:
+        text = text.replace("127.0.0.1:%s" % port, "<local>")
+    return re.sub(r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]{8,}", "<share>", text)
+
+
+def parse_paste(line):
+    match = PASTE_RE.fullmatch(line.strip())
+    if not match:
+        return None
+    return int(match.group(1)), match.group(2)
+
+
+def shoulder_env(profile):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SHOULDER_")}
+    env["SHOULDER_CHROME_DIR"] = profile
+    return env
+
+
+def shoulder_name(session):
+    return "agent-" + session[:12]
+
+
+def shoulder_argv(session):
+    return [SHOULDER, "browser", "-y", "-t", "localhost", "-tabs", "new", "-name", shoulder_name(session)]
+
+
+def revoke(session, port):
+    """Make sure this share's server is gone: it runs in its own session (`shoulder __serve`), so a
+    CLI killed early or hard leaves it serving. Quit it over its own local control socket, wait
+    for its agent port to close, then remove its session directory."""
+    directory = os.path.join(SHOULDER_SESSIONS, shoulder_name(session))
+    sock = os.path.join(directory, "sock")
+    try:
+        st = os.lstat(sock)
+        if stat.S_ISSOCK(st.st_mode) and st.st_uid == os.getuid():
+            conn = UnixHTTPConnection(sock, timeout=3)
+            conn.request("POST", "/ctl/quit")
+            conn.getresponse().read()
+            conn.close()
+    except (OSError, http.client.HTTPException):
+        pass
+    deadline = now() + 3
+    while port and now() < deadline:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+        except OSError:
+            break
+        sleep(0.1)
+    else:
+        if port:
+            print("warning: the share's port %d still answers" % port, file=sys.stderr)
+    try:
+        st = os.lstat(directory)
+        if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid():
+            shutil.rmtree(directory, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def ssh_receive_argv(remote_socket, port, session):
+    return [SSH, "-S", "none", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+            "-R", "%s:127.0.0.1:%d" % (remote_socket, port), NUC_ALIAS,
+            "%s receive %s" % (NUC_HELPER, session)]
+
+
+def ssh_resolve_argv(session):
+    return [SSH, "-S", "none", "-T", "-o", "BatchMode=yes", NUC_ALIAS, "%s resolve %s" % (NUC_HELPER, session)]
+
+
+def stop_process(proc, group=True):
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        if group:
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.terminate()
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL) if group else proc.kill()
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.wait(5)
+
+
+def lines_of(stream, sink):
+    """Read a pipe on a thread; the first line goes to sink, the rest is dropped."""
+    def run():
+        first = True
+        for raw in iter(stream.readline, b""):
+            if first:
+                sink.put(raw.decode(errors="replace"))
+                first = False
+        if first:
+            sink.put(None)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def tail_of(stream, keep):
+    def run():
+        for raw in iter(stream.readline, b""):
+            keep.append(raw.decode(errors="replace").rstrip())
+            del keep[:-5]
+    threading.Thread(target=run, daemon=True).start()
+
+
+def connect(state):
+    if state.get("socket"):
+        return UnixHTTPConnection(state["socket"], timeout=REQUEST_TIMEOUT)
+    return http.client.HTTPConnection("127.0.0.1", int(state["port"]), timeout=REQUEST_TIMEOUT)
+
+
+def call(state, method, path, body=None, timeout=None):
+    conn = connect(state)
+    if timeout:
+        conn.timeout = timeout
+    try:
+        conn.request(method, "/%s/%s" % (state["code"], path), body=body,
+                     headers={"Content-Type": "text/plain"} if body is not None else {})
+        resp = conn.getresponse()
+        return resp.status, dict(resp.getheaders()), resp.read()
+    finally:
+        conn.close()
+
+
+def wait_shared(state, deadline, procs=()):
+    """Wait for the share's state to show its own tab: shoulder prints its line before Chrome is ready."""
+    while now() < deadline:
+        for proc in procs:
+            if proc.poll() is not None:
+                return False
+        try:
+            status, _, body = call(state, "GET", "state", timeout=5)
+            info = json.loads(body) if status == 200 else {}
+            if info.get("shared") and info.get("tabs"):
+                return True
+        except (OSError, ValueError, http.client.HTTPException):
+            pass
+        sleep(0.25)
+    return False
+
+
+class UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, path, timeout=REQUEST_TIMEOUT):
+        super().__init__("shoulder", timeout=timeout)
+        self.path = path
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self.path)
+        self.sock = sock
+
+
+def on_signals():
+    def handler(signum, frame):
+        raise Stopped()
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, handler)
+
+
+def ignore_signals():
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
+
+
+# ---------------------------------------------------------------- Mac: start, share, serve
+
+def serve(project, session, remote=None, cwd=None):
+    """Share a new tab of project's Chrome until stopped. remote: the NUC socket path to forward to."""
+    directory = session_dir(session, create=True)
+    shoulder = tunnel = chrome = port = None
+    errors = []
+    try:
+        write_state(directory, {"role": "share" if remote else "local", "status": "starting", "project": project,
+                                "cwd": cwd, "pid": os.getpid(), "created": now()})
+        profile = profile_for(project, directory)
+        _, launched = ensure_chrome(profile, project)
+        chrome = launched if project.startswith("scratch-") else None
+        if not os.access(SHOULDER, os.X_OK):
+            raise Fail("shoulder is not installed at %s" % tilde(SHOULDER))
+        shoulder = subprocess.Popen(shoulder_argv(session), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, env=shoulder_env(profile), start_new_session=True)
+        first = queue.Queue()
+        lines_of(shoulder.stdout, first)
+        tail_of(shoulder.stderr, errors)
+        try:
+            line = first.get(timeout=STARTUP_TIMEOUT)
+        except queue.Empty:
+            line = None
+        parsed = parse_paste(line or "")
+        if not parsed:
+            sleep(0.3)
+            raise Fail("shoulder did not start a share%s" % (": " + redact(" / ".join(errors)) if errors else
+                                                             " (unexpected output; is the pinned version installed?)"))
+        port, code = parsed
+        local = {"port": port, "code": code}
+        if not wait_shared(local, now() + STARTUP_TIMEOUT, (shoulder,)):
+            raise Fail("Chrome did not share a new tab in time%s" % (": " + redact(" / ".join(errors), code, port)
+                                                                     if errors else ""))
+        if remote:
+            tunnel = subprocess.Popen(ssh_receive_argv(remote, port, session), stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            tunnel.stdin.write((code + "\n").encode())
+            tunnel.stdin.flush()
+            ack = queue.Queue()
+            lines_of(tunnel.stdout, ack)
+            ssh_errors = []
+            tail_of(tunnel.stderr, ssh_errors)
+            try:
+                reply = ack.get(timeout=30)
+            except queue.Empty:
+                reply = None
+            if (reply or "").strip() != "ok":
+                sleep(0.3)
+                raise Fail("the NUC did not accept the share%s" % (": " + redact(" / ".join(ssh_errors), code, port)
+                                                                   if ssh_errors else ""))
+            write_state(directory, {"role": "share", "status": "ready", "project": project, "cwd": cwd,
+                                    "pid": os.getpid(), "created": now()})
+        else:
+            write_state(directory, {"role": "local", "status": "ready", "project": project, "cwd": cwd,
+                                    "pid": os.getpid(), "created": now(), "port": port, "code": code})
+        print("ready %s %s" % (session, project), flush=True)
+        while True:
+            if os.path.exists(os.path.join(directory, "stop")):
+                break
+            if shoulder.poll() is not None:
+                print("the share ended (Chrome closed or shoulder stopped)", file=sys.stderr)
+                break
+            if tunnel is not None and tunnel.poll() is not None:
+                print("the connection to the NUC ended", file=sys.stderr)
+                break
+            sleep(0.5)
+        return 0
+    finally:
+        ignore_signals()
+        if tunnel is not None:
+            try:
+                tunnel.stdin.close()
+            except OSError:
+                pass
+        stop_process(tunnel)
+        stop_process(shoulder)
+        if shoulder is not None:
+            revoke(session, port)
+        stop_process(chrome)
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def cmd_start():
+    if not IS_MAC:
+        raise Fail("start runs on a Mac; on the NUC, use pair")
+    sweep()
+    session = secrets.token_hex(16)
+    project, cwd = identity(session)
+    return serve(project, session, cwd=cwd)
+
+
+def cmd_share(session):
+    if not IS_MAC:
+        raise Fail("share runs on a Mac")
+    check_session(session)
+    sweep()
+    try:
+        out = subprocess.run(ssh_resolve_argv(session), capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        raise Fail("the NUC did not answer")
+    if out.returncode != 0:
+        raise Fail("the NUC refused: %s" % (out.stderr.strip().splitlines() or ["no answer"])[-1][:200])
+    project, remote = parse_resolve(out.stdout, session)
+    print("Sharing a new tab of %s's Chrome with the NUC agent (session %s). Ctrl-C stops."
+          % (project, session[:8]), flush=True)
+    return serve(project, session, remote=remote)
+
+
+def parse_resolve(text, session):
+    try:
+        info = json.loads(text)
+        project, remote = info["project"], info["socket"]
+    except (ValueError, KeyError, TypeError):
+        raise Fail("the NUC sent an unexpected answer")
+    if not isinstance(project, str) or not PROJECT_RE.fullmatch(project):
+        raise Fail("the NUC sent an invalid project")
+    if project.startswith("scratch-") and project != "scratch-" + session:
+        raise Fail("the NUC sent an invalid project")
+    match = REMOTE_SOCKET_RE.fullmatch(remote) if isinstance(remote, str) else None
+    if not match or match.group(1) != session or len(remote) >= 104:
+        raise Fail("the NUC sent an invalid socket path")
+    return project, remote
+
+
+# ---------------------------------------------------------------- NUC: pair, resolve, receive
+
+def sweep():
+    """Remove sessions whose owner is gone and pair requests that expired unclaimed."""
+    root = state_root()
+    for name in os.listdir(root):
+        if not SESSION_RE.fullmatch(name):
+            continue
+        directory = os.path.join(root, name)
+        try:
+            state = read_state(directory)
+        except (Fail, ValueError, OSError):
+            continue
+        if not state:
+            continue
+        expired = state.get("status") == "pending" and state.get("expires", 0) < now()
+        if expired or not alive(state.get("pid")):
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+def create_pairing():
+    sweep()
+    session = secrets.token_hex(16)
+    project, cwd = identity(session)
+    directory = session_dir(session, create=True)
+    write_state(directory, {"role": "remote", "status": "pending", "project": project, "cwd": cwd,
+                            "pid": os.getpid(), "created": now(), "expires": now() + PAIR_TTL})
+    return session, project, directory
+
+
+def cmd_pair():
+    if IS_MAC:
+        raise Fail("pair runs on the NUC; on a Mac, use start")
+    session, project, directory = create_pairing()
+    try:
+        print("pending %s %s" % (session, project), flush=True)
+        print("Ask the user to run on a Mac: agent-shoulder share %s" % session, flush=True)
+        announced = False
+        while True:
+            state = read_state(directory)
+            if state is None or os.path.exists(os.path.join(directory, "stop")):
+                return 0
+            status = state.get("status")
+            if status == "pending" and state.get("expires", 0) < now():
+                print("the pair request expired", file=sys.stderr)
+                return 1
+            if status == "active" and not announced:
+                print("ready %s %s" % (session, project), flush=True)
+                announced = True
+            if status == "ended" or (status == "active" and not alive(state.get("receiver"))):
+                print("the share ended", file=sys.stderr)
+                return 0
+            sleep(0.5)
+    finally:
+        ignore_signals()
+        if os.path.isdir(directory):
+            open(os.path.join(directory, "stop"), "a").close()
+            deadline = now() + 5
+            while now() < deadline:
+                state = read_state(directory) or {}
+                if state.get("status") != "active" or not alive(state.get("receiver")):
+                    break
+                sleep(0.1)
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def pending(session):
+    directory, state = load(session)
+    if not state or state.get("role") != "remote":
+        raise Fail("no such pair request")
+    if state.get("status") != "pending":
+        raise Fail("this pair request was already answered")
+    if state.get("expires", 0) < now() or not alive(state.get("pid")):
+        raise Fail("this pair request expired")
+    return directory, state
+
+
+def cmd_resolve(session):
+    if IS_MAC:
+        raise Fail("resolve runs on the NUC")
+    directory, state = pending(session)
+    print(json.dumps({"project": state["project"], "socket": os.path.join(directory, "s.sock")}))
+    return 0
+
+
+def read_code(stream, deadline):
+    buf = b""
+    while now() < deadline and not buf.endswith(b"\n"):
+        ready, _, _ = select.select([stream], [], [], 0.5)
+        if ready:
+            chunk = os.read(stream.fileno(), 256)
+            if not chunk:
+                break
+            buf += chunk
+            if len(buf) > 256:
+                break
+    code = buf.decode(errors="replace").strip()
+    return code if CODE_RE.fullmatch(code) else None
+
+
+def cmd_receive(session, stdin=None):
+    if IS_MAC:
+        raise Fail("receive runs on the NUC")
+    stdin = stdin or sys.stdin
+    directory, state = pending(session)
+    try:
+        os.close(os.open(os.path.join(directory, "claim"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        raise Fail("this pair request was already answered")
+    sock = os.path.join(directory, "s.sock")
+    try:
+        code = read_code(stdin, now() + 30)
+        if not code:
+            raise Fail("no share code arrived")
+        deadline = now() + 10
+        while now() < deadline and not os.path.exists(sock):
+            sleep(0.1)
+        st = os.lstat(sock) if os.path.exists(sock) else None
+        if st is None or not stat.S_ISSOCK(st.st_mode) or st.st_uid != os.getuid():
+            raise Fail("the forwarded socket did not appear")
+        active = dict(state, status="active", socket=sock, code=code, receiver=os.getpid())
+        if not wait_shared(active, now() + 10):
+            raise Fail("the share is not reachable through the socket")
+        write_state(directory, active)
+        print("ok", flush=True)
+        while True:
+            if os.path.exists(os.path.join(directory, "stop")) or not alive(state.get("pid")):
+                break
+            ready, _, _ = select.select([stdin], [], [], 0.5)
+            if ready and not os.read(stdin.fileno(), 256):
+                break
+        return 0
+    finally:
+        ignore_signals()
+        try:
+            os.unlink(sock)
+        except OSError:
+            pass
+        try:
+            current = read_state(directory) or {}
+            current.pop("code", None)
+            current["status"] = "ended"
+            write_state(directory, current)
+            if not alive(current.get("pid")):
+                shutil.rmtree(directory, ignore_errors=True)
+        except (Fail, ValueError, OSError):
+            pass  # pair already removed the request
+
+
+# ---------------------------------------------------------------- requests and stop
+
+def split_endpoint(method, endpoint):
+    """The endpoint and its normalized query, or Fail for anything but the pinned browser API."""
+    if not isinstance(endpoint, str) or any(ord(c) < 33 or ord(c) == 127 for c in endpoint) or "#" in endpoint:
+        raise Fail("invalid endpoint (URL-encode spaces and special characters in the query)")
+    path, _, query = endpoint.partition("?")
+    allowed = GET if method == "GET" else POST
+    if path not in allowed:
+        raise Fail("%s %s is not a browser endpoint (%s: %s)" % (method, path or "/", method,
+                                                                 ", ".join(sorted(allowed))))
+    try:
+        pairs = urllib.parse.parse_qsl(query, keep_blank_values=True, strict_parsing=bool(query))
+    except ValueError:
+        raise Fail("invalid query")
+    return path + ("?" + urllib.parse.urlencode(pairs) if pairs else "")
+
+
+def request(session, method, endpoint, body=None, out=None, err=None):
+    out = out or sys.stdout.buffer
+    err = err or sys.stderr
+    if method not in ("GET", "POST"):
+        raise Fail("unknown method")
+    target = split_endpoint(method, endpoint)
+    _, state = load(session)
+    if not state:
+        raise Fail("no such session (stopped?)")
+    if state.get("role") == "share":
+        raise Fail("this session belongs to the NUC agent")
+    if state.get("status") not in ("ready", "active") or not state.get("code"):
+        raise Fail("the session is not ready")
+    check_owner(state)
+    code = state["code"]
+    try:
+        status, headers, data = call(state, method, target, body=body if method == "POST" else None)
+    except (OSError, http.client.HTTPException):
+        raise Fail("the browser share is not reachable (stopped?)")
+    kind = headers.get("Content-Type", headers.get("content-type", ""))
+    note = headers.get("X-Shoulder-Note", headers.get("x-shoulder-note"))
+    if status >= 300:
+        raise Fail("HTTP %d: %s" % (status, redact(data.decode(errors="replace").strip(), code)[:2000]))
+    if kind.startswith("image/"):
+        if hasattr(out, "isatty") and out.isatty():
+            raise Fail("that is an image: redirect it to a file, e.g. > /tmp/shoulder-screenshot.jpg")
+        out.write(data)
+    else:
+        out.write(redact(data.decode(errors="replace"), code).encode())
+    out.flush()
+    if note:
+        print(redact(note, code), file=err)
+    return 0
+
+
+def cmd_stop(session):
+    directory, state = load(session)
+    if not state:
+        return 0
+    if state.get("role") != "share":  # the user's own share on a Mac has no project cwd
+        check_owner(state)
+    open(os.path.join(directory, "stop"), "a").close()
+    deadline = now() + 10
+    while now() < deadline and os.path.isdir(directory):
+        sleep(0.1)
+    return 0
+
+
+def main(argv):
+    os.umask(0o077)
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    cmd, args = argv[0], argv[1:]
+    arity = {"start": 0, "pair": 0, "share": 1, "resolve": 1, "receive": 1, "get": 2, "post": 2, "stop": 1}
+    if cmd not in arity or len(args) != arity[cmd]:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    try:
+        on_signals()
+        if cmd == "start":
+            return cmd_start()
+        if cmd == "pair":
+            return cmd_pair()
+        check_session(args[0])
+        if cmd == "share":
+            return cmd_share(args[0])
+        if cmd == "resolve":
+            return cmd_resolve(args[0])
+        if cmd == "receive":
+            return cmd_receive(args[0])
+        if cmd == "stop":
+            return cmd_stop(args[0])
+        body = sys.stdin.buffer.read() if cmd == "post" and not sys.stdin.isatty() else (b"" if cmd == "post" else None)
+        return request(args[0], cmd.upper(), args[1], body)
+    except Fail as e:
+        print("agent-shoulder: %s" % e, file=sys.stderr)
+        return 1
+    except Stopped:
+        return 0
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

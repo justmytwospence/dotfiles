@@ -58,6 +58,12 @@ class McpPins(unittest.TestCase):
                 self.assertEqual(mobile["args"], ["--prefix", "/tmp", "-y", "@mobilenext/mobile-mcp@1.0.21"])
                 self.assertEqual(chrome["args"][3], "chrome-devtools-mcp@1.15.0")
                 self.assertIn("--redactNetworkHeaders", chrome["args"])
+                # A temporary browser of its own, never the user's running Chrome (agent-shoulder
+                # drives the projects' Chromes).
+                self.assertIn("--isolated", chrome["args"])
+                for flag in chrome["args"]:
+                    self.assertFalse(flag.startswith(("--autoConnect", "--auto-connect", "--experimentalIncludeAllPages",
+                                                      "--browserUrl", "--browser-url", "--wsEndpoint", "--userDataDir")), flag)
                 self.assertFalse(mobile["enabled"])
                 if host.startswith("mac-"):
                     self.assertEqual(mobile["projects"], ".agents/skills/mobile-testing")
