@@ -1,6 +1,6 @@
 ---
 name: shoulder
-description: "Drive a real Chrome on the user's Mac that belongs to the project, not to the user: a persistent per-project profile, separate from their personal Chrome, in which each agent session gets its own tab through shoulder. Use it to click through or check a real page (an app on a dev server, a preview or deployed site, a pull request, a dashboard, a site with no API, a flow behind a sign-in the user does once in that profile). On a Mac run `agent-shoulder start`; on the NUC run `agent-shoulder pair` and ask the user to share from a Mac."
+description: "Drive a real Chrome on the user's Mac that belongs to the project, not to the user: a persistent per-project profile, separate from their personal Chrome, in which each agent session gets its own tab through shoulder. Use it to click through or check a real page (an app on a dev server, a preview or deployed site, a pull request, a dashboard, a site with no API, a flow behind a sign-in). Reuse existing sign-ins and use the Touch ID helper first for supported password logins. On a Mac run `agent-shoulder start`; on the NUC run `agent-shoulder pair` and ask the user to share from a Mac."
 ---
 
 # Shoulder
@@ -97,8 +97,11 @@ Check first: open the site and read the page; the project's profile may already 
 in. A sign-in is the project's, not yours: every session of this project on that Mac gets
 it. Sign in only to the site the task is about.
 
-**A plain username and password form:** navigate your tab to the site's login page itself
-(`https://<host>/...`, no `?` or `#` part), then, from the session's directory:
+**Try Touch ID first.** For a password login, run the helper once before asking the user
+for manual sign-in. Navigate your tab to the site's own login page (`https://<host>/...`,
+no query or fragment), then run this from the session's directory. If you're unsure the form
+qualifies, let the helper decide. Skip it for known Google, SSO-only, multi-step, passkey,
+captcha or 2FA flows.
 
 ```sh
 agent-shoulder login <id> <host> <harness>     # e.g. agent-shoulder login 3f2a... app.example.com pi
@@ -115,25 +118,29 @@ credential; it prints one status and waits up to five minutes:
   you are signed in. If it wants a code, a passkey or a captcha, ask the user to finish in
   the project's Chrome window. Never send it again.
 - `manual_required`: Google, a multi-step or unusual form, a code, a passkey or a captcha.
-  Ask the user to sign in by hand in that window (the private tab with the form stays open).
-- `not_approved`: declined, timed out, or no single Bitwarden login for that host. Ask the
-  user; do not repeat it.
+  Use the manual fallback below for password entry. Let the user finish a code-only
+  challenge privately in place; don't inspect their tab, code or filled fields.
+- `not_approved`: declined, timed out, or no single Bitwarden login for that host. Report
+  it; do not repeat the request or use the extension to bypass a denial.
 - `origin_mismatch`: your tab was not the login page of `<host>`, or the vault item is for
-  another origin. Nothing was filled.
-- `unavailable`, or `Login outcome unknown`: check the site before anything else; ask the
-  user before trying again.
+  another origin. Nothing was filled. Stop the sign-in and report the mismatch.
+- `unavailable`, or `Login outcome unknown`: check the site before anything else and report
+  what you find. Do not retry an unknown outcome.
 
 Only one sign-in runs per session; moving your tab or stopping the session cancels it.
 
-**Google** refuses automated browsers ("This browser or app may not be secure"), even when
-the user types the password themselves in the project's Chrome. Ask the user to run, on the
-Mac with the browser, `agent-shoulder manual <id>`: it asks them to quit the project's
-Chrome and reopens it with no automation, for them to sign in by hand. Your session ends
-with that Chrome; start a new one after they quit the manual one. If Google still refuses,
-stop: use an API with OAuth instead, never a workaround.
+**Manual password entry:** hand off `agent-shoulder manual <id>` to the user on the Mac
+sharing the browser. It asks them to quit the project's Chrome, ending the share, then
+reopens the same profile without debugging. They reopen the site there. On first use,
+Chrome can ask them to enable the official Bitwarden extension; they sign in to the vault
+once for this profile, keep autofill on page load off, and use it only in this manual
+window. They lock Bitwarden and quit Chrome afterwards; start a fresh share to continue.
+Google sign-in also needs this mode. If Google still refuses, stop: use an API with OAuth,
+never a workaround.
 
-Never type passwords or codes with `post type` or `post js`, ask for them in chat, fetch
-them with `aac` yourself, copy cookies, or move a sign-in to another profile.
+Never drive the extension, read fields after autofill, type passwords or codes with
+`post type` or `post js`, ask for secrets in chat, fetch them with `aac` yourself, copy
+cookies, or move a sign-in to another profile.
 
 ## Ground rules
 

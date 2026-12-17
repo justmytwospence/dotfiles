@@ -18,7 +18,8 @@ over SSH. Share codes stay in private state files; agents call the browser with
   agent-shoulder login <id> <host> <harness>   sign the project's Chrome in to host with the
                                     user's Bitwarden login, approved with Touch ID on the Mac
   agent-shoulder manual <id>        (Mac, the user) reopen the project's Chrome without
-                                    automation, to sign in by hand (Google refuses automation)
+                                    automation for manual sign-in; enable Bitwarden once
+                                    and lock the vault before resuming automation
 
 Both `start` and `pair` print `ready <id> <project>` once the tab is shared. This is
 browser-level separation against accidents, not a sandbox against the same Unix user.
@@ -340,6 +341,31 @@ def project_lock(project):
         yield
 
 
+def ensure_bitwarden(profile, project):
+    """Request the official Web Store extension for persistent project Chrome only."""
+    if not IS_MAC or project.startswith("scratch-"):
+        return
+    manifest = {"external_update_url": "https://clients2.google.com/service/update2/crx"}
+    try:
+        directory = private_dir(os.path.join(profile, "External Extensions"))
+        path = os.path.join(directory, "nngceckbapebfimnlniiiahkandclblb.json")
+        try:
+            write_json(path, manifest, exclusive=True)
+        except FileExistsError:
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                raise Fail("unsafe manifest path")
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, encoding="utf-8") as f:
+                info = os.fstat(f.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                        or json.loads(f.read(4096)) != manifest or f.read(1)):
+                    raise Fail("conflicting manifest")
+    except (OSError, ValueError, Fail, RecursionError):
+        print("agent-shoulder: could not provision Bitwarden for %s; existing entries left untouched"
+              % project, file=sys.stderr)
+
+
 def ensure_chrome(profile, project):
     """Reuse the live Chrome on profile, or start one. Returns (port, Popen or None)."""
     with project_lock(project):
@@ -357,6 +383,7 @@ def ensure_chrome(profile, project):
             os.unlink(os.path.join(profile, "DevToolsActivePort"))
         except FileNotFoundError:
             pass
+        ensure_bitwarden(profile, project)
         proc = subprocess.Popen(
             [CHROME, "--user-data-dir=" + profile, "--remote-debugging-port=0", "--no-first-run",
              "--no-default-browser-check", "about:blank"],
@@ -1312,11 +1339,13 @@ def cmd_manual(session, wait=120):
             raise Fail("%s's Chrome is still running; quit it and run manual again" % project)
         if not os.path.exists(CHROME):
             raise Fail("Google Chrome is not installed at %s" % CHROME)
+        ensure_bitwarden(profile, project)
         subprocess.Popen([CHROME, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
                           "about:blank"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
-    print("Opened %s's Chrome without automation: sign in there, then quit it (Cmd-Q) before an agent "
-          "starts a new session in it." % project)
+    print("Opened %s's Chrome without automation. Open the site there and sign in. "
+          "If Chrome prompts, confirm Bitwarden once for this profile. "
+          "Lock Bitwarden and quit Chrome (Cmd-Q) before an agent starts a new session." % project)
     return 0
 
 

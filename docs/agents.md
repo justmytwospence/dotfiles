@@ -207,8 +207,10 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
   sign-ins), never in the personal Chrome; the next session starts it again. A project Chrome started without remote debugging makes
   `start` refuse until it is quit. Stale state goes away on the next `start`, `share` or
   `pair`.
-- **Sign-ins:** `agent-shoulder login <id> <host> <harness>` signs the project's Chrome in with
-  the user's Bitwarden login, approved with Touch ID, without the agent or the NUC seeing it.
+- **Sign-ins:** reuse existing signed-in state. For a supported password login, agents must
+  try `agent-shoulder login <id> <host> <harness>` once before asking for manual entry. They
+  announce the host, harness, project and reason first. The helper uses the user's Bitwarden
+  login, approved with Touch ID, without the agent or the NUC seeing it.
   The request (`login.req` in the session's private directory; for a NUC session relayed as
   one JSON line over the share's `ssh -R ... receive` stdio, after the Mac's `hello`) names
   only the host and the harness. The Mac with the browser checks the agent's current tab is
@@ -228,11 +230,18 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
   of the project shares the result; anything running as the same user could still reach the
   debug endpoint, so this keeps secrets out of agents' context, tabs, logs and the NUC, not
   out of a hostile local process.
-- **Google** refuses Chrome with remote debugging on ("This browser or app may not be
-  secure"), even for a password typed by hand. `agent-shoulder manual <id>` (the user, on the
-  Mac) waits for them to quit the project's Chrome, then reopens it with the same profile and
-  no remote debugging, for a manual sign-in. A share cannot attach to it: they quit it before
-  an agent starts a new session. Google's own hosts are never automated.
+- **Manual sign-ins:** use `agent-shoulder manual <id>` on the Mac sharing Chrome when a
+  password must be entered by hand, including for Google. Quit the project Chrome to end the
+  share; the command reopens the same profile without remote debugging. Reopen the site
+  there. Agents must not use the extension or bypass a denied Touch ID request.
+- **Bitwarden extension:** on the next launch of a persistent project Chrome on a Mac, a
+  profile-local external extension manifest requests the signed Chrome Web Store extension.
+  This does not touch personal Chrome or throwaway profiles. Enable the extension when
+  Chrome prompts and sign in to Bitwarden once per profile per Mac, in manual mode. If
+  Chrome remembers an uninstall and no longer prompts, reinstall from the
+  [official Chrome Web Store listing](https://chromewebstore.google.com/detail/bitwarden-password-manager/nngceckbapebfimnlniiiahkandclblb).
+  Keep autofill on page load off. An unlocked extension in a debug-enabled browser is not
+  isolated from local automation. Lock Bitwarden and quit Chrome before starting a new share.
 - **Checks:** `bin/test test_agent_shoulder` (fakes, no browser; it also runs
   `home/lib/test_agent_shoulder_login.mjs` with Node). `bin/smoke-agent-shoulder`
   is live and opt-in: `--binary <download>` before landing a change (local checks with the

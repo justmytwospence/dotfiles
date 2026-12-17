@@ -346,6 +346,59 @@ class PrivateState(Base):
         self.assertTrue(AS.profile_for("scratch-" + "d" * 32, str(d)).startswith(str(d)))
 
 
+BITWARDEN_MANIFEST = Path("External Extensions/nngceckbapebfimnlniiiahkandclblb.json")
+BITWARDEN_PREFS = {"external_update_url": "https://clients2.google.com/service/update2/crx"}
+
+
+class Bitwarden(Base):
+    def provision(self, profile, project="project-demo", is_mac=True):
+        with mock.patch.object(AS, "IS_MAC", is_mac), contextlib.redirect_stderr(io.StringIO()) as err:
+            AS.ensure_bitwarden(str(profile), project)
+        return err.getvalue()
+
+    def test_persistent_profile_keeps_existing_entries_and_manifest(self):
+        profile = self.base / "profile"
+        path = profile / BITWARDEN_MANIFEST
+        path.parent.mkdir(parents=True)
+        other = path.with_name("other.json")
+        other.write_text("{}")
+        self.assertEqual(self.provision(profile), "")
+        self.assertEqual(json.loads(path.read_text()), BITWARDEN_PREFS)
+        before = path.stat()
+        self.assertEqual(self.provision(profile), "")
+        self.assertEqual((path.stat().st_ino, path.stat().st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+        self.assertEqual(other.read_text(), "{}")
+
+    def test_conflicting_manifest_and_symlinks_are_untouched(self):
+        profile = self.base / "profile"
+        path = profile / BITWARDEN_MANIFEST
+        path.parent.mkdir(parents=True)
+        path.write_text("{}")
+        self.assertIn("could not provision Bitwarden", self.provision(profile))
+        self.assertEqual(path.read_text(), "{}")
+        path.unlink()
+        target = self.base / "unrelated.json"
+        target.write_text("{}")
+        path.symlink_to(target)
+        self.assertIn("could not provision Bitwarden", self.provision(profile))
+        self.assertTrue(path.is_symlink())
+        self.assertEqual(target.read_text(), "{}")
+        path.unlink()
+        path.parent.rmdir()
+        outside = self.base / "outside"
+        outside.mkdir()
+        path.parent.symlink_to(outside, target_is_directory=True)
+        self.assertIn("could not provision Bitwarden", self.provision(profile))
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_scratch_and_linux_skip_provisioning(self):
+        profile = self.base / "profile"
+        profile.mkdir()
+        self.assertEqual(self.provision(profile, project="scratch-" + "a" * 32), "")
+        self.assertEqual(self.provision(profile, is_mac=False), "")
+        self.assertEqual(list(profile.iterdir()), [])
+
+
 class Chrome(Base):
     def setUp(self):
         super().setUp()
@@ -560,6 +613,8 @@ class LocalLogin(Base):
 
     def test_login_reaches_the_helper_with_its_context_only(self):
         proc, sid = self.start()
+        path = Path(self.paths["PROFILE_ROOT"]) / "project-demo" / BITWARDEN_MANIFEST
+        self.assertEqual(json.loads(path.read_text()), BITWARDEN_PREFS)
         login = self.login(sid, host="Example.COM")
         out, err = login.communicate(timeout=30)
         self.assertEqual(login.returncode, 0, err)
@@ -672,12 +727,16 @@ class LocalLogin(Base):
         rc, _, err = self.run_helper("manual", sid, cwd=self.base, extra=self.extra)
         self.assertIn("other session", err)
         self.assertEqual(self.run_helper("stop", other, cwd=self.repo)[0], 0)
+        path = Path(self.paths["PROFILE_ROOT"]) / "project-demo" / BITWARDEN_MANIFEST
+        path.unlink()
         manual = self.launch("manual", sid, cwd=self.base, extra=self.extra)
         self.assertIn(b"Quit project-demo's Chrome", manual.stdout.readline())
         self.quit_chrome()  # the user quits it
         out, err = manual.communicate(timeout=20)
         self.assertEqual(manual.returncode, 0, err)
         self.assertIn(b"without automation", out)
+        self.assertIn(b"Lock Bitwarden", out)
+        self.assertEqual(json.loads(path.read_text()), BITWARDEN_PREFS)
         launches = lambda: [json.loads(l) for l in (self.base / "chrome.log").read_text().splitlines()]
         self.assertTrue(self.wait_for(lambda: len(launches()) == 2), launches())  # the sessions' shared Chrome, then manual's
         last = launches()[-1]
