@@ -99,6 +99,14 @@ reaches all five.
   Revisit when [#17341](https://github.com/openai/codex/issues/17341) (a composer
   suggestion API for plugins) lands; the native version,
   [#14041](https://github.com/openai/codex/issues/14041), was closed unplanned.
+- **Pi through PiFi**: the zsh `pi()` function (`home/dot_zsh/functions.zsh`) runs
+  `pifi run -- "$@"` wherever `pifi` is on PATH (the desk Mac, through the
+  `~/.local/bin/pifi` wrapper; see plugins.md "PiFi's CLI and clients"), else plain
+  `pi`; both with Node's heap raised to 16 GB. PiFi holds the session, so the terminal
+  is only a view: closing it leaves Pi running, and `pifi tui` (Zellij `prefix a`, tmux
+  `prefix S`) opens it again anywhere. `pifi run` passes through to plain `pi` for
+  `--print`, `--mode`, subcommands, without a TTY or without a host agent on the
+  machine; `PIFI_RUN=0 pi` opts one session out.
 - **Worktrees**: every checkout, whoever makes it, lives in
   `<project>/.worktrees/` (see "Worktrees" below).
 - **CORAL** (`coral`, autonomous multi-agent runs against a grader): the CLI is a
@@ -373,9 +381,10 @@ plugin, to put checkouts there.
 | Creates worktrees | How it lands in `.worktrees/` |
 |---|---|
 | herdr `prefix+G` | popup in herdr's config: `herdr worktree create --path <repo>/.worktrees/<branch>`, opened as a grouped space; an existing worktree or branch is focused or opened instead |
-| shell, agents | the `~/.agents/AGENTS.md` rule: `git worktree add <project>/.worktrees/<branch>`; the herdr skill's `herdr worktree create --path ...` |
+| Zellij `prefix G` (`zj worktree`) | asks for a branch and runs `git worktree add <repo>/.worktrees/<branch>`, opened as a tab of the project's session; an existing worktree or branch is focused or opened instead |
+| shell, agents | the `~/.agents/AGENTS.md` rule: Pi forks into one with `pifi_start_session` (`context=fork`), Claude Code uses `EnterWorktree`, anything else `git worktree add <project>/.worktrees/<branch> -b <branch>`; inside herdr, its skill's `herdr worktree create --path ...` |
 | pi-herdr `where: "worktree"` (with `fork: true` to carry the conversation), pi-subagents `worktree: true` | pi-herdr passes the path and origin's default branch to herdr's `worktree.create`, then continues a forked conversation there as a child (the original session stays in the main checkout); pi-subagents runs `git worktree add` |
-| PiFi | removes landed worktrees with their sessions and local branch (Settings › Sessions "Remove landed worktrees in every project"; `pifi workspaces remove-landed`); the tool, not the agent, ends a worktree's life |
+| PiFi | creates the checkout for `pifi_start_session` on a new branch (from the repo's default branch) and removes landed worktrees with their sessions and local branch (Settings › Sessions "Remove landed worktrees in every project"; `pifi workspaces remove-landed`); the tool, not the agent, ends a worktree's life |
 | Claude Code `-w`, `EnterWorktree`, `isolation: "worktree"`, Claude Desktop sessions | inline WorktreeCreate/WorktreeRemove hooks in `settings.managed.json` (`git worktree add` on branch `worktree-<name>`; remove deletes that branch only if merged) |
 | OpenCode v2 (`opencode run -w`, Desktop "New workspace") | `worktree.directory` in `opencode.jsonc` (`.worktrees`) |
 | Codex app and CLI | off: Codex-managed worktrees go to `$CODEX_HOME/worktrees`, detached, with no setting to move them, so `features.worktrees = false` is pinned (`CODEX_PINS`) |

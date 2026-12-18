@@ -116,7 +116,25 @@ does not run its startup hook: invoke its reapply action or restart Herdr.
 To leave a Herdr development link, unlink it and reinstall its configured ref
 using the native commands.
 
-## PiFi's Herdr client on the desk Mac
+## PiFi's CLI and clients on the desk Mac
+
+Every terminal on the desk Mac runs PiFi's deployed dev CLI as `pifi`:
+`~/.local/bin/pifi` (`home/dot_local/bin/executable_pifi`, desk Mac only) execs
+`~/Library/Application Support/pifi-app/packages/cli/dist/main.js` with `node`, and falls
+back to the npm install in `/opt/homebrew/bin` when there is no deployed build.
+`~/.local/bin` precedes Homebrew on PATH (`_zsh_setup_path` in `dot_zshenv.tmpl`). The zsh
+`pi` function starts Pi through `pifi run` wherever `pifi` is on PATH
+([agents.md](agents.md)).
+
+Each multiplexer has a client module in PiFi's repository (`modules/<kind>`); dotfiles
+only wires them in:
+
+- **herdr**: the `pifi` herdr plugin and its profiles, below.
+- **tmux**: `~/.tmux.conf` runs `~/Projects/pifi/modules/tmux/pifi.tmux` when the
+  checkout has it (a client daemon per session, `prefix S` for the picker).
+- **Zellij**: `zj` starts `pifi client daemon --kind zellij` for each session and binds
+  it to its project once; `Ctrl-b a` opens the picker ([zellij.md](zellij.md)).
+- **Rex**: nothing to wire: a PiFi view in a Rex tab starts the daemon ([rex.md](rex.md)).
 
 The `default`, `vo`, `fieldgoal`, and `pifi-dev` Herdr profiles use the deployed dev CLI in
 `~/Library/Application Support/pifi-app`. Dotfiles manages only `PIFI_CLI` in those

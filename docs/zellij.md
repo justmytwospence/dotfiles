@@ -57,6 +57,7 @@ the session you came from.
 | `i` | inbox | new |
 | `s`, `w`, `f` | session manager | yes (Goto, space picker) |
 | `C` | open a project (picker over sessions and `~/Projects`) | herdr `C` was new tab; this is its `c` |
+| `a` | PiFi: open or start a session, in a new `pifi` tab (`pifi tui`'s picker) | new (below) |
 | `G` | worktree for a branch, as a tab | yes |
 | `Tab` / `(` `)` | last session / previous, next session | new (tmux `L`, `(`, `)`) |
 | `$` | rename session | new (tmux) |
@@ -115,6 +116,19 @@ in Zellij, a failed command, or one that ran over 10 s, in any shell.
 - Agents can drive Zellij themselves (list panes and their state, read or type into
   another pane, open panes, wait, ask you through a popup) with the `zellij` skill, which
   self-gates on `$ZELLIJ` like the herdr skill on `HERDR_ENV`.
+
+## PiFi
+
+Every Pi runs through `pifi run` (the `pi` function, [agents.md](agents.md)), so PiFi
+holds it and a pane only views it: closing the pane or the session leaves Pi running.
+`zj` makes each session it opens or switches to a PiFi client (`pifi client daemon --kind
+zellij --session <name> --ensure`) and, the first time, binds it to the project of the
+same name (`pifi clients bind zellij:<name> --project <name> --if-unbound`), so a session
+started for that project anywhere (the web app, the phone, the NUC) opens here as a tab.
+`pifi clients bind` changes what a session mirrors. `Ctrl-b a` opens PiFi's picker in a
+new tab: a session to open, or a new one. PiFi's views report their state to the inbox
+like any agent and set their own resurrect command, `pifi tui <id>`. Without `pifi` on
+PATH (every host but the desk Mac) `zj` skips all of this.
 
 ## Sessions survive
 
@@ -184,12 +198,11 @@ stay dark** (Tomorrow Night). Until that is fixed upstream, `Ctrl-b :` > "Dark/l
 - **agent-cycle's order** (cache-expiring agents early, `Ctrl-b Ctrl-Enter` skipping a
   repo): `Ctrl-b Enter` follows Zellij's own order.
 - **pi-herdr's `herdr` tool** (message, read and spawn agents in panes, crew, inbox
-  delivery) and pi-sidebar-nav's `Ctrl-b h`/`l` hop into pi-sidebar: use pi-sidebar's own
+  delivery; PiFi's session tools replace it) and pi-sidebar-nav's `Ctrl-b h`/`l` hop into pi-sidebar: use pi-sidebar's own
   key there. pi extensions that only signal herdr (`herdr:blocked` without a dialog) do not
   reach the inbox; built-in dialogs and questions do.
 - **herdr-undo** (`Ctrl-b z` reopening a closed pane): closed is closed; resurrection only
   covers sessions.
-- **Other machines**: no NUC, no phone client, no AgentBox overlay (below).
 
 ## Not set up yet
 
@@ -211,7 +224,8 @@ stay dark** (Tomorrow Night). Until that is fixed upstream, `Ctrl-b :` > "Dark/l
 | Settings | `dot_config/zellij/config.managed.kdl` | merged into `~/.config/zellij/config.kdl` by `modify_config.kdl` (`lib/zellij_config.py`): every top-level setting there wins, blocks whole; anything else the settings screen saves is kept, below a marker. Saving a managed setting from the settings screen works until the next apply. |
 | Keys | `dot_config/zellij/keybinds/tmux.kdl` | a keybinding preset; reloaded live |
 | Themes | `dot_config/zellij/themes/custom.kdl` | generated from Ghostty's palettes: `python3 home/lib/zellij_config.py themes` |
-| Helpers | `dot_local/bin/executable_zj`, `executable_zellij-resurrect` | `zj --help` |
+| Helpers | `dot_local/bin/executable_zj`, `executable_zellij-resurrect` | `zj --help`; `zj`'s `pifi_client` starts PiFi's client for each session it opens or switches to, and `zellij-resurrect` keeps a PiFi view's `pifi tui <id>` |
+| PiFi | `Ctrl-b a` in `keybinds/tmux.kdl`; `dot_local/bin/executable_pifi` (the CLI, desk Mac) | the Zellij module itself is in PiFi's repository, `modules/zellij` |
 | zsh | `dot_zsh/prompt.zsh` (OSC 133 marks), `dot_zsh/directory_tracking.zsh` (tab names), `dot_zshenv.tmpl` (images and links in Zellij.app) | only active in Zellij |
 | Agent skill | `dot_agents/skills/zellij/SKILL.md` | |
 | Zellij.app | `.chezmoitemplates/converge/zellij-app.sh` | reruns when zellij's version changes |

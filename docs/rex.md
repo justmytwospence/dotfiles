@@ -165,6 +165,16 @@ last-pane, detach, help and numbered session selection remain
 unmapped rather than being assigned unrelated actions. Remote sessions need the
 same managed Rex config on the server where they run.
 
+## PiFi
+
+On the desk Mac `pi` runs through `pifi run` ([agents.md](agents.md)), so a Pi in a Rex tab
+is a PiFi view of a held session. Views report their status in-band (OSC 7501: working,
+needs you, idle on the tab) and their resume command (OSC 7577), so Rex brings a tab back
+attached to the same session after a restart; nothing here needs a hook or Lua binding.
+The first view in a Rex session (`pi` or `pifi tui`) starts PiFi's client daemon for it,
+named after the session's label (`rex:<label>`); `pifi clients bind rex:<label> --project
+<name>` makes it mirror a project as tabs. The module is PiFi's `modules/rex`.
+
 ## Ownership and upgrades
 
 Chezmoi owns the shared Lua bindings, the Mac CLI host declaration, the SSH tunnel and
