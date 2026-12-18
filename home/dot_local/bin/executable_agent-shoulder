@@ -461,6 +461,184 @@ def ensure_chrome(profile, project):
         raise Fail("the %s Chrome did not open remote debugging in time" % browser_of(project))
 
 
+# ---------------------------------------------------------------- windows
+#
+# Every session gets a window of its own in the shared agent Chrome. shoulder opens a tab (its
+# share's first tab, and every `open`) in the window Chrome used last, so before each of those
+# agent-shoulder makes the session's window the last one used, one session at a time (a lock).
+
+class Cdp:
+    """A minimal Chrome DevTools Protocol client for the browser endpoint on loopback."""
+
+    def __init__(self, ws_url, timeout=10):
+        u = urllib.parse.urlsplit(ws_url)
+        if u.scheme != "ws" or u.hostname != "127.0.0.1" or not u.port:
+            raise Fail("not a local DevTools endpoint")
+        self.sock = socket.create_connection(("127.0.0.1", u.port), timeout=timeout)
+        key = __import__("base64").b64encode(secrets.token_bytes(16)).decode()
+        self.sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\n"
+                           "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n"
+                           % (u.path, u.port, key)).encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk or len(head) > 65536:
+                raise Fail("the DevTools endpoint refused the connection")
+            head += chunk
+        head, _, self.buf = head.partition(b"\r\n\r\n")
+        if not head.startswith(b"HTTP/1.1 101"):
+            raise Fail("the DevTools endpoint refused the connection")
+        self.next = 0
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise Fail("the DevTools connection closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _send(self, opcode, payload):
+        mask = secrets.token_bytes(4)
+        n = len(payload)
+        head = bytes([0x80 | opcode])
+        if n < 126:
+            head += bytes([0x80 | n])
+        elif n < 65536:
+            head += bytes([0x80 | 126]) + n.to_bytes(2, "big")
+        else:
+            head += bytes([0x80 | 127]) + n.to_bytes(8, "big")
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def _message(self):
+        data = b""
+        while True:
+            b0, b1 = self._read(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = int.from_bytes(self._read(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self._read(8), "big")
+            mask = self._read(4) if b1 & 0x80 else None
+            payload = self._read(n)
+            if mask:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            opcode = b0 & 0x0F
+            if opcode == 8:
+                raise Fail("the DevTools connection closed")
+            if opcode == 9:
+                self._send(10, payload)
+                continue
+            if opcode in (0, 1, 2):
+                data += payload
+                if b0 & 0x80:
+                    return data
+
+    def call(self, method, params=None):
+        self.next += 1
+        self._send(1, json.dumps({"id": self.next, "method": method, "params": params or {}}).encode())
+        while True:
+            try:
+                msg = json.loads(self._message())
+            except ValueError:
+                continue
+            if msg.get("id") == self.next:
+                if "error" in msg:
+                    raise Fail("Chrome refused %s" % method)
+                return msg.get("result") or {}
+
+    def close(self):
+        with contextlib.suppress(OSError):
+            self.sock.close()
+
+
+@contextlib.contextmanager
+def devtools(profile):
+    endpoint = devtools_endpoint(profile)
+    if not endpoint:
+        raise Fail("the agent Chrome is not running with automation")
+    cdp = Cdp(endpoint[1])
+    try:
+        yield cdp
+    finally:
+        cdp.close()
+
+
+def window_of(cdp, target):
+    try:
+        return cdp.call("Browser.getWindowForTarget", {"targetId": target}).get("windowId")
+    except Fail:
+        return None
+
+
+def window_pages(cdp, window):
+    """The page targets in window, in Chrome's order."""
+    infos = cdp.call("Target.getTargets").get("targetInfos") or []
+    return [t["targetId"] for t in infos if t.get("type") == "page" and window_of(cdp, t["targetId"]) == window]
+
+
+def new_window(cdp):
+    """Open a window with a placeholder tab, in front: (window id, placeholder target id)."""
+    target = cdp.call("Target.createTarget", {"url": "about:blank", "newWindow": True}).get("targetId")
+    window = target and window_of(cdp, target)
+    if not window:
+        raise Fail("Chrome did not open a window")
+    cdp.call("Target.activateTarget", {"targetId": target})
+    return window, target
+
+
+def focus_window(cdp, window, prefer=None):
+    """Make window the one Chrome used last (activating prefer, the session's own tab, if it is
+    still there). False when the window is gone."""
+    pages = window_pages(cdp, window)
+    if not pages:
+        return False
+    cdp.call("Target.activateTarget", {"targetId": prefer if prefer in pages else pages[0]})
+    return True
+
+
+def close_window(cdp, window):
+    for target in window_pages(cdp, window):
+        with contextlib.suppress(Fail):
+            cdp.call("Target.closeTarget", {"targetId": target})
+
+
+def settle_window(profile, window, placeholder):
+    """After shoulder opened the session's tab: (window, tab) with the placeholder closed, or
+    (None, None) when the tab went to another window (then the empty window is closed)."""
+    with devtools(profile) as cdp:
+        pages = [p for p in window_pages(cdp, window) if p != placeholder]
+        if not pages:
+            close_window(cdp, window)
+            print("agent-shoulder: the shared tab opened outside the session's window", file=sys.stderr)
+            return None, None
+        with contextlib.suppress(Fail):
+            cdp.call("Target.closeTarget", {"targetId": placeholder})
+        return window, pages[0]
+
+
+@contextlib.contextmanager
+def in_window(state, needed=True):
+    """While shoulder opens a tab for a local session: its window is the one Chrome used last, so
+    the tab opens there. A NUC session's tabs open wherever Chrome puts them."""
+    window, profile = state.get("window"), state.get("profile")
+    if not needed or not IS_MAC or not isinstance(window, int) or not isinstance(profile, str):
+        yield
+        return
+    with window_lock() as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with contextlib.suppress(Fail, OSError, ValueError):
+            with devtools(profile) as cdp:
+                focus_window(cdp, window, state.get("tab"))
+        yield
+
+
+def window_lock():
+    """Held while a session makes its window the last used and shoulder opens a tab there."""
+    return lock_file("project-windows", ".window.lock")
+
+
 def profile_for(project, directory):
     if project.startswith("scratch-"):
         return private_dir(os.path.join(directory, "profile"))
@@ -910,7 +1088,8 @@ def serve_remote_login(inbox, tunnel, login):
 def serve(project, session, remote=None, cwd=None):
     """Share a new tab of the project's Chrome (the agent Chrome) until stopped. remote: the NUC socket path to forward to."""
     directory = session_dir(session, create=True)
-    shoulder = tunnel = chrome = port = login = None
+    shoulder = tunnel = chrome = port = login = wlock = window = tab = profile = None
+    stopped = False
     errors = []
     try:
         write_state(directory, {"role": "share" if remote else "local", "status": "starting", "project": project,
@@ -920,6 +1099,18 @@ def serve(project, session, remote=None, cwd=None):
         chrome = launched if project.startswith("scratch-") else None
         if not os.access(SHOULDER, os.X_OK):
             raise Fail("shoulder is not installed at %s" % tilde(SHOULDER))
+        placeholder = None
+        if not project.startswith("scratch-"):
+            # A window of the session's own: shoulder's new tab goes to the window Chrome used last.
+            wlock = window_lock()
+            fcntl.flock(wlock, fcntl.LOCK_EX)
+            try:
+                with devtools(profile) as cdp:
+                    window, placeholder = new_window(cdp)
+            except (Fail, OSError, ValueError) as e:  # a tab in whichever window, as before
+                print("agent-shoulder: no window of its own for this session (%s)" % e, file=sys.stderr)
+                wlock.close()
+                wlock = None
         shoulder = subprocess.Popen(shoulder_argv(session), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, env=shoulder_env(profile), start_new_session=True)
         first = queue.Queue()
@@ -939,6 +1130,13 @@ def serve(project, session, remote=None, cwd=None):
         if not wait_shared(local, now() + STARTUP_TIMEOUT, (shoulder,)):
             raise Fail("Chrome did not share a new tab in time%s" % (": " + redact(" / ".join(errors), code, port)
                                                                      if errors else ""))
+        if window is not None:
+            try:
+                window, tab = settle_window(profile, window, placeholder)
+            except (Fail, OSError, ValueError):
+                window = tab = None
+            wlock.close()
+            wlock = None
         if remote:
             tunnel = subprocess.Popen(ssh_receive_argv(remote, port, session), stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
@@ -959,21 +1157,24 @@ def serve(project, session, remote=None, cwd=None):
             # Tell the NUC this Mac answers login requests (an older Mac never says so).
             send_frame(tunnel.stdin, {"t": "hello", "v": 1})
             write_state(directory, {"role": "share", "status": "ready", "project": project, "cwd": cwd,
-                                    "pid": os.getpid(), "created": now(), "profile": profile})
+                                    "pid": os.getpid(), "created": now(), "profile": profile,
+                                    "window": window, "tab": tab})
         else:
             write_state(directory, {"role": "local", "status": "ready", "project": project, "cwd": cwd,
                                     "pid": os.getpid(), "created": now(), "port": port, "code": code,
-                                    "profile": profile})
+                                    "profile": profile, "window": window, "tab": tab})
         login = LoginRunner(project, local, "NUC" if remote else "this Mac", profile)
         print("ready %s %s" % (session, project), flush=True)
         while True:
             if os.path.exists(os.path.join(directory, "stop")):
+                stopped = True
                 break
             if shoulder.poll() is not None:
                 print("the share ended (Chrome closed or shoulder stopped)", file=sys.stderr)
                 break
             if tunnel is not None and tunnel.poll() is not None:
                 print("the connection to the NUC ended", file=sys.stderr)
+                stopped = True
                 break
             if tunnel is None:
                 serve_local_login(directory, login)
@@ -984,6 +1185,8 @@ def serve(project, session, remote=None, cwd=None):
         return 0
     finally:
         ignore_signals()
+        if wlock is not None:
+            wlock.close()
         if login is not None:
             login.cancel()
         if tunnel is not None:
@@ -996,6 +1199,11 @@ def serve(project, session, remote=None, cwd=None):
         if shoulder is not None:
             revoke(session, port)
         stop_process(chrome)
+        if window is not None and (tab is None or stopped):
+            # A stopped session's window goes with it (and a window whose share never started).
+            with contextlib.suppress(Fail, OSError, ValueError):
+                with devtools(profile) as cdp:
+                    close_window(cdp, window)
         shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -1269,7 +1477,8 @@ def request(session, method, endpoint, body=None, out=None, err=None):
     check_owner(state)
     code = state["code"]
     try:
-        status, headers, data = call(state, method, target, body=body if method == "POST" else None)
+        with in_window(state, method == "POST" and target.split("?")[0] == "open"):
+            status, headers, data = call(state, method, target, body=body if method == "POST" else None)
     except (OSError, http.client.HTTPException):
         raise Fail("the browser share is not reachable (stopped?)")
     kind = headers.get("Content-Type", headers.get("content-type", ""))
@@ -1406,15 +1615,16 @@ def cmd_signin(session, url, out=None):
     if port is None:
         raise Fail("the agent Chrome is not running with automation; start a session first")
     try:
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        conn.request("PUT", "/json/new?" + urllib.parse.quote(url, safe=":/?&=%#+@,;"))
-        resp = conn.getresponse()
-        info = json.loads(resp.read() or b"{}") if resp.status == 200 else {}
-        target = info.get("id")
-        if isinstance(target, str) and re.fullmatch(r"[A-Za-z0-9]{8,64}", target):
-            conn.request("GET", "/json/activate/" + target)
-            conn.getresponse().read()
-        conn.close()
+        with in_window(state):  # in the session's own window, beside its tab
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            conn.request("PUT", "/json/new?" + urllib.parse.quote(url, safe=":/?&=%#+@,;"))
+            resp = conn.getresponse()
+            info = json.loads(resp.read() or b"{}") if resp.status == 200 else {}
+            target = info.get("id")
+            if isinstance(target, str) and re.fullmatch(r"[A-Za-z0-9]{8,64}", target):
+                conn.request("GET", "/json/activate/" + target)
+                conn.getresponse().read()
+            conn.close()
     except (OSError, ValueError, http.client.HTTPException):
         target = None
     if not target:

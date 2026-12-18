@@ -193,7 +193,15 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
 - **Sessions:** `agent-shoulder start` (Mac) starts or reuses the agent Chrome
   (`--user-data-dir` on its profile, `--remote-debugging-port=0`), then runs
   `shoulder browser -y -t localhost -tabs new` with `SHOULDER_CHROME_DIR` on that profile,
-  so the session gets one new tab and sees only it and the tabs it opens. It prints
+  so the session gets one new tab and sees only it and the tabs it opens. Each session gets
+  a window of its own: shoulder opens tabs in the window Chrome used last, so under a lock
+  (`locks/agent.window.lock`) `start` opens a window over CDP (`Target.createTarget` with
+  `newWindow`), lets shoulder open its tab there and closes the placeholder, and a local
+  session's `post open` and `signin` first activate the session's tab (`Target.activateTarget`)
+  so the new tab lands beside it. The window and tab ids are in the session's state; a
+  `stop` closes that window. A NUC session's `open` goes straight to shoulder, so its tabs
+  can land in another window; its window closes when the NUC ends the share. Without a DevTools
+  connection the session falls back to a tab in whichever window, as before. It prints
   `ready <id> <project>` once shoulder's own state shows the tab, and stops on
   `agent-shoulder stop <id>`, a signal, the end of the share or the Chrome quitting. The
   share line (a capability URL) stays in `~/.cache/agent-shoulder/<id>/state.json`

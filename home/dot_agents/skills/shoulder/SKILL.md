@@ -14,8 +14,9 @@ once (for any project) is signed in for you too.
   share it) or another repository, and only calls from that project can use it. Outside git
   the profile is a throwaway, deleted when the session ends. Never sign in to anything in a
   throwaway.
-- **Your tab:** you see the tab you were given and the tabs and popups you open, nothing
-  else. Other sessions share the sign-ins and site storage, not tabs.
+- **Your window:** each session gets a window of its own in the agent Chrome, with your tab
+  in it; the tabs you open go there too. You see that tab and the tabs and popups you open,
+  nothing else. Other sessions share the sign-ins and site storage, not tabs or windows.
 - **Not a sandbox:** this keeps sessions from stepping on each other by accident. It
   does not separate same-project sessions' cookies or storage, and it is not a defense
   against anything running as the same Unix user.
@@ -46,7 +47,8 @@ Pages load on that Mac, so `localhost` is the Mac: reach a NUC service as
 
 Stop with `agent-shoulder stop <id>` (or by stopping the service) when done; the share
 also ends if the user quits that Chrome or presses Ctrl-C in their `share`. Stopping
-ends your access; it does not close tabs, so close the ones you opened first.
+ends your access and closes your window with its tabs, so stop only once the user no
+longer needs to see them.
 
 ## Calls
 

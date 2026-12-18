@@ -20,6 +20,8 @@ Nothing here runs in bin/test or bin/check.
 import argparse
 import contextlib
 import hashlib
+import importlib.machinery
+import importlib.util
 import http.server
 import json
 import os
@@ -148,8 +150,12 @@ def read_line(proc, timeout):
 
 
 class Smoke:
-    def __init__(self, helper):
+    def __init__(self, helper, source):
         self.helper = helper
+        spec = importlib.util.spec_from_loader("agent_shoulder", importlib.machinery.SourceFileLoader(
+            "agent_shoulder", str(source)))
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
         self.procs = []
         self.projects = set()
         self.tmp = Path(tempfile.mkdtemp(prefix="as-smoke."))
@@ -213,6 +219,20 @@ class Smoke:
         except OSError:
             return True
 
+    @staticmethod
+    def window(sid):
+        try:
+            return json.loads((STATE_ROOT / sid / "state.json").read_text()).get("window")
+        except (OSError, ValueError):
+            return None
+
+    def window_urls(self, window):
+        """The URLs of the pages in one window of the disposable agent Chrome."""
+        with self.module.devtools(str(PROFILES / SMOKE_PROFILE)) as cdp:
+            infos = cdp.call("Target.getTargets").get("targetInfos") or []
+            pages = {t["targetId"]: t.get("url") for t in infos if t.get("type") == "page"}
+            return [pages[t] for t in self.module.window_pages(cdp, window)]
+
     def quit_chrome(self):
         """Quit the Chrome this run started on its disposable profile; True once it is gone."""
         profile = PROFILES / SMOKE_PROFILE
@@ -253,12 +273,19 @@ class Smoke:
         check("set storage in a1", '"A"' in self.call(a_dir, "post", s_a1, "js", js)[1])
         check("a2 shares a1's storage (same project)", '"A"' in self.call(a_dir, "post", s_a2, "js", 'localStorage.getItem("k")')[1])
         check("b1 shares it too (one agent profile)", '"A"' in self.call(b_dir, "post", s_b1, "js", 'localStorage.getItem("k")')[1])
+        windows = {name: self.window(sid) for name, (_, sid) in sessions.items()}
+        check("each session has a window of its own", None not in windows.values()
+              and len(set(windows.values())) == 3, windows)
         rc, _, err = self.call(a_dir, "post", s_a1, "open", self.fixture + "/a1-popup")
         check("a1 opens a tab", rc == 0, err)
+        check("in a1's window, though b1's was opened last",
+              sorted(self.window_urls(windows["a1"])) == sorted([self.fixture + "/a1", self.fixture + "/a1-popup"]),
+              self.window_urls(windows["a1"]))
         counts = [len(self.state(cwd, sid).get("tabs", [])) for cwd, sid in sessions.values()]
         check("a tab a1 opened stays a1's", counts == [2, 1, 1], counts)
         port = self.share_port(s_a1)
         check("stop a1", self.stop(a_dir, s_a1, a1))
+        check("a1's window closed with it", self.window_urls(windows["a1"]) == [], self.window_urls(windows["a1"]))
         check("a1's share is revoked", bool(port) and self.port_closed(port), port)
         check("a1's session is gone", "error" in self.state(a_dir, s_a1))
         check("a2 survives a1's stop", self.state(a_dir, s_a2).get("shared") is True)
@@ -453,7 +480,7 @@ def main():
         if version.split()[-1:] != [PIN["tag"].lstrip("v")]:
             raise SystemExit("installed shoulder is %r, not the pinned %s" % (version.strip(), PIN["tag"]))
         helper = [str(HOME / ".local/bin/agent-shoulder")]
-    smoke = Smoke(helper)
+    smoke = Smoke(helper, HELPER_SOURCE if args.binary else HOME / ".local/bin/agent-shoulder")
     try:
         smoke.local()
         if args.login_fixture:
