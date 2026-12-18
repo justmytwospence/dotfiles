@@ -14,8 +14,11 @@ alias homelab='herdr --remote nuc'  # herdr into the nuc's ~/Projects/homelab ag
 # Long-lived pi sessions outgrow Node's default ~4 GB heap and abort with a V8 OOM
 # after a few days; raise the ceiling to 16 GB. herdr's `agent start` launches pi
 # through this interactive shell, so it gets this too. Child processes inherit it.
+# Every interactive Pi is held by PiFi where its CLI is installed (docs/agents.md): the
+# terminal is a view, so closing it leaves the session running. PIFI_RUN=0 pi opts one out.
 pi() {
-    NODE_OPTIONS="--max-old-space-size=16384${NODE_OPTIONS:+ $NODE_OPTIONS}" command pi "$@"
+    local -x NODE_OPTIONS="--max-old-space-size=16384${NODE_OPTIONS:+ $NODE_OPTIONS}"
+    if (( $+commands[pifi] )); then command pifi run -- "$@"; else command pi "$@"; fi
 }
 
 # Explicitly upgrade one cask without permanently changing its pin state.

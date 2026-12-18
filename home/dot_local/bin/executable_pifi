@@ -1,0 +1,6 @@
+#!/bin/sh
+# The PiFi CLI every terminal uses: the deployed build, else the npm install.
+set -eu
+app="$HOME/Library/Application Support/pifi-app/packages/cli/dist/main.js"
+[ -f "$app" ] && exec node "$app" "$@"
+exec /opt/homebrew/bin/pifi "$@"

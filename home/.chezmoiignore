@@ -71,9 +71,11 @@ raycast-scripts
 {{- end }}
 
 {{ if ne .host "mac-pro" -}}
-# PiFi Herdr profiles on the desk Mac use its deployed dev CLI (docs/plugins.md)
+# PiFi Herdr profiles on the desk Mac use its deployed dev CLI, and so does every terminal
+# there through the pifi wrapper (docs/plugins.md)
 .config/pifi-herdr
 .local/bin/pifi-deployed-dev
+.local/bin/pifi
 # Local LLMs on the pro Mac only (docs/agents.md)
 .config/llama-swap
 Library/LaunchAgents/com.spencerboucher.llama-swap.plist

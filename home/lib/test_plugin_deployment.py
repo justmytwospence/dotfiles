@@ -145,11 +145,28 @@ class Deployment(unittest.TestCase):
             str(self.home / "Library/Application Support/pifi-app/packages/cli/dist/main.js"),
             "herdr", "pane", "session id",
         ])
-        self.assertNotIn(".config/pifi-herdr\n", self.render(".chezmoiignore"))
+        desk = self.render(".chezmoiignore")
+        self.assertNotIn(".config/pifi-herdr\n", desk)
+        self.assertNotIn(".local/bin/pifi-deployed-dev\n", desk)
+        self.assertNotIn(".local/bin/pifi\n", desk)
         for host in ("mac-air", "nuc", "agentbox-box"):
             ignore = self.render(".chezmoiignore", {"host": host})
             self.assertIn(".config/pifi-herdr\n", ignore)
             self.assertIn(".local/bin/pifi-deployed-dev\n", ignore)
+            self.assertIn(".local/bin/pifi\n", ignore)
+
+    def test_pifi_wrapper_runs_the_deployed_cli_else_the_npm_install(self):
+        wrapper = ROOT / "dot_local/bin/executable_pifi"
+        fake_node = self.base / "node"
+        fake_node.write_text('#!/bin/sh\nprintf "node %s\\n" "$@"\n')
+        fake_node.chmod(0o755)
+        env = dict(os.environ, HOME=str(self.home), PATH=f"{self.base}:{os.environ['PATH']}")
+        app = self.home / "Library/Application Support/pifi-app/packages/cli/dist/main.js"
+        app.parent.mkdir(parents=True)
+        app.write_text("")
+        result = subprocess.check_output(["sh", str(wrapper), "run", "--", "a b"], text=True, env=env)
+        self.assertEqual(result.splitlines(), [f"node {app}", "node run", "node --", "node a b"])
+        self.assertIn("exec /opt/homebrew/bin/pifi \"$@\"\n", wrapper.read_text())
 
     def test_pi_models_fingerprint_order_and_manual_discovery(self):
         path = ".chezmoiscripts/run_onchange_after_21-pi-models.sh.tmpl"
