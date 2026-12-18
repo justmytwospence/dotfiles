@@ -9,14 +9,16 @@
   ... --login-fixture                      also the Mac login helper on a loopback login form:
                                            its real prepare and worker in real Chrome, a fake
                                            approval with synthetic values (never aac-touchid
-                                           or the vault), and `manual` on a disposable profile
+                                           or the vault), and `manual`, all on the disposable profile
 
-It opens real Chrome windows. Projects are disposable repositories outside ~/Projects, so
-their profiles are fresh repo-<hash> ones, removed at the end with the Chromes it started;
-pages are a loopback fixture. Chrome keeps the real HOME: it stalls under a temporary one.
+It opens real Chrome windows. Projects are disposable repositories outside ~/Projects; the
+agent profile they share is a disposable smoke-<hex> one (AGENT_SHOULDER_PROFILE), never the
+real profiles/agent, removed at the end with the Chrome it started; pages are a loopback
+fixture. Chrome keeps the real HOME: it stalls under a temporary one.
 Nothing here runs in bin/test or bin/check.
 """
 import argparse
+import contextlib
 import hashlib
 import http.server
 import json
@@ -43,6 +45,8 @@ STATE_ROOT = HOME / ".cache/agent-shoulder"
 PROFILES = HOME / "Library/Application Support/Agent Shoulder/profiles"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 NUC = "nuc"
+SMOKE_PROFILE = "smoke-" + os.urandom(6).hex()
+os.environ["AGENT_SHOULDER_PROFILE"] = SMOKE_PROFILE  # every helper this run starts inherits it
 
 LAUNCHER = """import importlib.machinery, importlib.util, sys
 spec = importlib.util.spec_from_loader("agent_shoulder", importlib.machinery.SourceFileLoader("agent_shoulder", %r))
@@ -209,9 +213,9 @@ class Smoke:
         except OSError:
             return True
 
-    def quit_chrome(self, project):
-        """Quit the Chrome this run started on project's profile; True once it is gone."""
-        profile = PROFILES / project
+    def quit_chrome(self):
+        """Quit the Chrome this run started on its disposable profile; True once it is gone."""
+        profile = PROFILES / SMOKE_PROFILE
         try:
             pid = int(os.readlink(profile / "SingletonLock").rpartition("-")[2])
         except (OSError, ValueError):
@@ -248,7 +252,7 @@ class Smoke:
         js = '(localStorage.setItem("k", "A"), localStorage.getItem("k"))'
         check("set storage in a1", '"A"' in self.call(a_dir, "post", s_a1, "js", js)[1])
         check("a2 shares a1's storage (same project)", '"A"' in self.call(a_dir, "post", s_a2, "js", 'localStorage.getItem("k")')[1])
-        check("b1 does not (other project)", "null" in self.call(b_dir, "post", s_b1, "js", 'localStorage.getItem("k")')[1])
+        check("b1 shares it too (one agent profile)", '"A"' in self.call(b_dir, "post", s_b1, "js", 'localStorage.getItem("k")')[1])
         rc, _, err = self.call(a_dir, "post", s_a1, "open", self.fixture + "/a1-popup")
         check("a1 opens a tab", rc == 0, err)
         counts = [len(self.state(cwd, sid).get("tabs", [])) for cwd, sid in sessions.values()]
@@ -260,7 +264,7 @@ class Smoke:
         check("a2 survives a1's stop", self.state(a_dir, s_a2).get("shared") is True)
         check("another project cannot use a2", "another project" in self.state(b_dir, s_a2).get("error", ""))
         check("stop a2 and b1", self.stop(a_dir, s_a2, a2) and self.stop(b_dir, s_b1, b1))
-        check("quit a's Chrome", self.quit_chrome(p_a))
+        check("quit the agent Chrome", self.quit_chrome())
         a3, s_a3, _ = self.start(a_dir)
         self.call(a_dir, "post", s_a3, "navigate", self.fixture + "/a3")
         check("a's storage survives a relaunch", '"A"' in self.call(a_dir, "post", s_a3, "js", 'localStorage.getItem("k")')[1])
@@ -280,7 +284,7 @@ class Smoke:
             b1, s_b1, _ = self.start(b_dir)
             self.call(a_dir, "post", s_a1, "navigate", base + "/whoami")
             before = self.state(a_dir, s_a1).get("tabs")
-            words = (PROFILES / p_a / "DevToolsActivePort").read_text().split()
+            words = (PROFILES / SMOKE_PROFILE / "DevToolsActivePort").read_text().split()
             ws = "ws://127.0.0.1:%s%s" % (words[0], words[1])
             node = subprocess.run(["/bin/sh", "-c", 'ls -d "$HOME"/.nvm/versions/node/v2[4-9]*/bin/node | sort -V | tail -1'],
                                   capture_output=True, text=True).stdout.strip()
@@ -293,14 +297,18 @@ class Smoke:
                 check("login harness ran", False, out.stderr[-500:])
                 return
             expected = {"/login": "submitted", "/login-get": "manual_required", "/login-two": "manual_required",
-                        "/login-cross": "origin_mismatch", "/login-prefilled": "manual_required",
-                        "/login-iframe": "manual_required", "/login-hidden": "manual_required",
+                        "/login-cross": "origin_mismatch", "/login-prefilled": "submitted",
+                        "/login-iframe": "submitted", "/login-hidden": "manual_required",
                         "/login-mfa": "submitted", "wrongItem": "origin_mismatch"}
             for page, status in expected.items():
                 check("login %s: %s" % (page, status), results.get(page) == status, results.get(page))
             check("production refuses the plain-HTTP fixture", results.get("production") != "submitted", results.get("production"))
-            check("only the two plain forms were posted, each once with the right login",
-                  sorted(LoginFixture.posts) == [("/session", True), ("/session-mfa", True)], LoginFixture.posts)
+            # /login and its same-site iframe post the right login; /login-prefilled keeps the page's
+            # own email and /login-hidden sends only its identifier step, so both are wrong logins;
+            # /login-mfa posts once; the GET form sends nothing.
+            check("each form was posted at most once, never by GET",
+                  sorted(LoginFixture.posts) == [("/session", False), ("/session", False), ("/session", True),
+                                                 ("/session", True), ("/session-mfa", True)], LoginFixture.posts)
             check("the agent's tab never saw the private tab", self.state(a_dir, s_a1).get("tabs") == before,
                   self.state(a_dir, s_a1).get("tabs"))
             pages = json.loads(urllib_get("http://127.0.0.1:%s/json/list" % words[0]))
@@ -310,23 +318,41 @@ class Smoke:
             self.call(a_dir, "post", s_a1, "navigate", base + "/whoami")
             check("the project is signed in", "signed-in" in self.call(a_dir, "get", s_a1, "page")[1])
             self.call(b_dir, "post", s_b1, "navigate", base + "/whoami")
-            check("another project is not", "anonymous" in self.call(b_dir, "get", s_b1, "page")[1])
+            check("another project is signed in too", "signed-in" in self.call(b_dir, "get", s_b1, "page")[1])
+            # signin: a tab the user signs in in, which no share includes.
+            rc, out, err = self.call(a_dir, "signin", s_a1, base + "/login")
+            check("signin opens a private tab", rc == 0 and "no agent can see" in out, err)
+            pages = json.loads(urllib_get("http://127.0.0.1:%s/json/list" % words[0]))
+            check("the signin tab is open", any(p.get("url", "").endswith("/login") for p in pages if p.get("type") == "page"))
+            check("no share sees it", self.state(a_dir, s_a1).get("tabs") == before and
+                  all(not t.get("url", "").endswith("/login") for t in self.state(b_dir, s_b1).get("tabs", [])))
+            check("manual refuses while another session uses the Chrome",
+                  subprocess.run(self.helper + ["manual", s_a1], capture_output=True, cwd=self.tmp).returncode == 1)
             check("stop b1", self.stop(b_dir, s_b1, b1))
-            # manual: the user quits the project's Chrome, it comes back without remote debugging.
-            manual = subprocess.Popen(self.helper + ["manual", s_a1], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                      cwd=self.tmp)
-            self.procs.append(manual)
-            check("manual asks the user to quit", "Quit" in (read_line(manual, 30) or ""))
-            check("the user quits it", self.quit_chrome(p_a))
-            out, err = manual.communicate(timeout=60)
-            check("manual reopens it", manual.returncode == 0 and b"without automation" in out, err.decode()[-300:])
+            # manual quits the agent Chrome itself and reopens it without remote debugging.
+            manual = subprocess.run(self.helper + ["manual", s_a1], capture_output=True, cwd=self.tmp, timeout=90)
+            check("manual reopens it", manual.returncode == 0 and b"without automation" in manual.stdout,
+                  manual.stderr.decode()[-300:])
             time.sleep(2)
-            profile = PROFILES / p_a
+            profile = PROFILES / SMOKE_PROFILE
             pid = int(os.readlink(profile / "SingletonLock").rpartition("-")[2])
             args = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True).stdout
             check("the reopened Chrome has no remote debugging", "--user-data-dir=%s" % profile in args
                   and "remote-debugging" not in args, args[:300])
             a1.wait(30)
+            # start leaves a fresh manual sign-in alone, then restores automation once it is over.
+            c_dir = self.repo("login-c")
+            early = subprocess.run(self.helper + ["start"], cwd=c_dir, capture_output=True, timeout=60)
+            check("start waits out a manual sign-in", early.returncode == 1 and b"by hand" in early.stderr,
+                  early.stderr.decode()[-300:])
+            marker = STATE_ROOT / "locks" / (SMOKE_PROFILE + ".manual")
+            past = time.time() - 3600
+            os.utime(marker, (past, past))
+            c1, s_c1, _ = self.start(c_dir)
+            check("start restarts it with automation", self.state(c_dir, s_c1).get("shared") is True)
+            self.call(c_dir, "post", s_c1, "navigate", base + "/whoami")
+            check("the sign-in survived the restarts", "signed-in" in self.call(c_dir, "get", s_c1, "page")[1])
+            check("stop c1", self.stop(c_dir, s_c1, c1))
         finally:
             site.shutdown()
 
@@ -379,14 +405,12 @@ class Smoke:
                     proc.wait(15)
                 except subprocess.TimeoutExpired:
                     proc.kill()
-        for project in sorted(self.projects):
-            if not project.startswith(("repo-", "scratch-")):
-                print("keeping profile %s (not this run's)" % project)
-                continue
-            if self.quit_chrome(project):
-                shutil.rmtree(PROFILES / project, ignore_errors=True)
-            else:
-                print("could not quit the Chrome on %s; its profile stays" % project)
+        if self.quit_chrome():
+            shutil.rmtree(PROFILES / SMOKE_PROFILE, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                os.unlink(STATE_ROOT / "locks" / (SMOKE_PROFILE + ".manual"))
+        else:
+            print("could not quit the Chrome on %s; its profile stays" % SMOKE_PROFILE)
         if getattr(self, "remote", None):
             subprocess.run(["ssh", "-T", NUC, "rm -rf '%s'" % self.remote], timeout=30)
         self.server.shutdown()

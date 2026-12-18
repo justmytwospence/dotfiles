@@ -1,6 +1,9 @@
 // Test-only harness for bin/smoke-agent-shoulder --login-fixture: runs the Mac login helper's real
 // prepare and worker against a loopback fixture in a disposable profile's Chrome, with a fake
 // approval that hands the worker synthetic values (never aac-touchid, never a real vault item).
+// A one-time code is always declined, so a code page stays for the user.
+// A form is sent whatever its method; one that nothing handles and that would navigate with GET
+// is cancelled by the helper (status manual_required, no request, nothing in any URL).
 //
 //   node bin/smoke-agent-shoulder-login.mjs <helper.mjs> <browser ws> <fixture base> <sentinel>
 //
@@ -15,7 +18,10 @@ async function signIn(path, uri = base + "/") {
     const env = { LOGIN_USER: "ada@example.com", LOGIN_PASS: sentinel, LOGIN_URI: uri };
     return helper.runPrepare(
         { ws, host: "127.0.0.1", url: base + path, project: "repo-smoke", source: "this Mac", harness: "smoke" },
-        { connect: helper.connectCdp, approve: (worker) => helper.runWorker({ ...env }, worker, { connect: helper.connectCdp }, TEST) },
+        {
+            connect: helper.connectCdp,
+            approve: (worker) => helper.runWorker({ ...env }, worker, { connect: helper.connectCdp, approveCode: async () => "not_approved" }, TEST),
+        },
         TEST,
     );
 }

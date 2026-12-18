@@ -766,6 +766,19 @@ for reaper_dir in "$HOME/.local/state/herdr/plugins/worktree-reaper" "$HOME/.con
         rm -rf "$reaper_dir" && gone "$reaper_dir"
     fi
 done
+# 2026-12-17: agent-shoulder's per-project Chrome profiles: every project now shares
+# profiles/agent. A profile whose Chrome still runs (its SingletonLock names a live pid) is left
+# for a later run; agent-shoulder never starts one again.
+shoulder_profiles="$HOME/Library/Application Support/Agent Shoulder/profiles"
+for old_profile in "$shoulder_profiles"/project-* "$shoulder_profiles"/repo-*; do
+    [ -d "$old_profile" ] && [ ! -L "$old_profile" ] || continue
+    old_lock=$(readlink "$old_profile/SingletonLock" 2>/dev/null || true)
+    old_pid=${old_lock##*-}
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+        continue
+    fi
+    rm -rf "$old_profile" && gone "$old_profile"
+done
 return 0
 }
 run converge_retired

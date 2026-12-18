@@ -53,8 +53,8 @@ reaches all five.
   (`*-mcp` in homelab) must allowlist that redirect URI. Claude Desktop gets remote servers from claude.ai's
   connectors (Settings > Connectors), not from this repo: the homelab servers need a
   pre-registered OAuth client, which no stdio bridge (mcp-proxy, mcp-remote) can use.
-- **Browsers** ("Browsers" below): agents drive a project's own Chrome on a Mac through
-  `agent-shoulder`; `telebrowser` is the NUC's fallback; `chrome_live` is an isolated,
+- **Browsers** ("Browsers" below): agents drive the agent Chrome on a Mac (one profile for
+  every project, separate from the personal Chrome) through `agent-shoulder`; `telebrowser` is the NUC's fallback; `chrome_live` is an isolated,
   temporary Chrome for DevTools work; nothing drives the personal Chrome.
 - **Settings the harnesses rewrite**: `~/.claude/settings.json`,
   `~/.codex/hooks.json`, `~/.gemini/antigravity-cli/settings.json`,
@@ -181,13 +181,16 @@ of that file alone.
 [shoulder](https://github.com/boldsoftware/shoulder) (`~/.local/bin/shoulder`, Macs only,
 a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi external).
 
-- **Profiles:** each project has its own Chrome profile on each Mac, in
-  `~/Library/Application Support/Agent Shoulder/profiles/<project>`: `project-<repo>` for
-  `~/Projects/<repo>` and its worktrees, `repo-<hash>` for any other repository
-  (submodules included), and a throwaway in the session's state directory outside git.
-  Profiles never sync between Macs: sign in once per project per Mac, in that project's
-  window, when an agent asks. They are not backed up on purpose (live session cookies).
-- **Sessions:** `agent-shoulder start` (Mac) starts or reuses the project's Chrome
+- **Profiles:** every project shares one agent Chrome profile on each Mac, in
+  `~/Library/Application Support/Agent Shoulder/profiles/agent`, so a site is signed in to
+  once per Mac, not once per project. Sessions still record their project (`project-<repo>`
+  for `~/Projects/<repo>` and its worktrees, `repo-<hash>` for any other repository) and
+  only the project that started a session can use it. Outside git a session gets a
+  throwaway profile in its state directory. Profiles never sync between Macs and are not
+  backed up on purpose (live session cookies). The per-project profiles used until
+  2026-12-17 (`profiles/project-*`, `profiles/repo-*`) are removed by `converge/retired.sh`
+  once their Chrome has quit.
+- **Sessions:** `agent-shoulder start` (Mac) starts or reuses the agent Chrome
   (`--user-data-dir` on its profile, `--remote-debugging-port=0`), then runs
   `shoulder browser -y -t localhost -tabs new` with `SHOULDER_CHROME_DIR` on that profile,
   so the session gets one new tab and sees only it and the tabs it opens. It prints
@@ -196,7 +199,7 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
   share line (a capability URL) stays in `~/.cache/agent-shoulder/<id>/state.json`
   (0600, in a 0700 directory); agents call `agent-shoulder get|post <id> <endpoint>`,
   limited to the browser endpoints and to the project that started the session. Stopping
-  quits that share's shoulder server and removes its state; the project's Chrome keeps
+  quits that share's shoulder server and removes its state; the agent Chrome keeps
   running for the next session and for the user.
 - **NUC:** `agent-shoulder pair` on the NUC records a single-use request (10 minutes) and
   prints `agent-shoulder share <id>` for the user to run on a Mac. The Mac asks the NUC
@@ -206,50 +209,65 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
   directory on the NUC; only the agent listener is forwarded, never shoulder's control
   socket. The user's Ctrl-C in `share`, `agent-shoulder stop <id>` on the NUC, or the pair
   ending closes all of it.
-- **Boundaries:** separate profiles keep projects' sign-ins apart and per-session tabs
-  keep agents out of each other's way. Sessions of one project share its cookies and
-  storage, and everything runs as the same Unix user: it is not a sandbox. The NUC never
+- **Boundaries:** per-session tabs keep agents out of each other's way. All sessions share
+  the agent profile's cookies and storage, and everything runs as the same Unix user: it is
+  not a sandbox (it never was: per-project profiles only cost a sign-in per project). The NUC never
   reaches a Mac except through a share the user started.
-- **Recovery:** Ctrl-C ends a `share`. To quit a project's Chrome, use Cmd-Q in one of its
-  windows (a separate Chrome app instance with its own Dock icon and none of the personal
-  sign-ins), never in the personal Chrome; the next session starts it again. A project Chrome started without remote debugging makes
-  `start` refuse until it is quit. Stale state goes away on the next `start`, `share` or
-  `pair`.
-- **Sign-ins:** reuse existing signed-in state. For a supported password login, agents must
-  try `agent-shoulder login <id> <host> <harness>` once before asking for manual entry. They
-  announce the host, harness, project and reason first. The helper uses the user's Bitwarden
-  login, approved with Touch ID, without the agent or the NUC seeing it.
+- **Recovery:** Ctrl-C ends a `share`. The agent Chrome is a separate Chrome app instance
+  with its own Dock icon and none of the personal sign-ins; the next session starts it again
+  after it quits. When it is running without remote debugging (after `manual`, or opened by
+  hand), `start` quits it with SIGTERM (it checks the process is Chrome on exactly that
+  profile) and relaunches it with `--restore-last-session`, so nobody is asked to quit it.
+  It leaves it alone for five minutes after `manual` (`locks/agent.manual`), so a manual
+  sign-in is not cut short. Stale state goes away on the next `start`, `share` or `pair`.
+- **Sign-ins:** reuse existing signed-in state. Agents try
+  `agent-shoulder login <id> <host> <harness>` first, announcing the host, harness, project
+  and reason. The helper uses the user's Bitwarden login, approved with Touch ID, without the
+  agent or the NUC seeing it.
   The request (`login.req` in the session's private directory; for a NUC session relayed as
   one JSON line over the share's `ssh -R ... receive` stdio, after the Mac's `hello`) names
   only the host and the harness. The Mac with the browser checks the agent's current tab is
   `https://<host>/...` with no query or fragment, then runs
   `~/.local/libexec/agent-shoulder-login.mjs` under the newest nvm Node with a minimal
-  environment. It opens that page in a fresh tab of the project's Chrome no agent shares,
-  requires one visible same-origin POST form with one empty username or email field, one
-  empty current password and one submit button, and runs
-  `aac-touchid run --env LOGIN_USER=bw://<host>#username` (password and URI likewise; no
-  TOTP, no `--remember`) with itself as the command. That worker checks the item's URI is the
-  page's exact origin, re-attaches to the same document and fills and submits it once in an
-  isolated world (the values are CDP arguments, never source). A tab that asks for nothing
-  more is closed; one that wants a code or a passkey stays in front for the user. The agent
-  gets one status (`submitted`, `manual_required`, `not_approved`, `origin_mismatch`,
-  `unavailable`, `unknown`); one sign-in at a time per project, cancelled when the agent's tab
-  moves, its `login` ends or the session stops. The site gets the password and every session
-  of the project shares the result; anything running as the same user could still reach the
-  debug endpoint, so this keeps secrets out of agents' context, tabs, logs and the NUC, not
-  out of a hostile local process.
-- **Manual sign-ins:** use `agent-shoulder manual <id>` on the Mac sharing Chrome when a
-  password must be entered by hand, including for Google. Quit the project Chrome to end the
-  share; the command reopens the same profile without remote debugging. Reopen the site
-  there. Agents must not use the extension or bypass a denied Touch ID request.
+  environment. It opens that page in a fresh tab of the agent Chrome no agent shares, finds
+  the first step (an empty username or email field, or a current password) in the page or a
+  same-site frame (same registrable domain; the exact host on shared hosts such as
+  `github.io`), pins that document and runs
+  `aac-touchid run --env LOGIN_USER=bw://<host>#username` (password and URI likewise, no
+  `--remember`) with itself as the command. That worker checks the item's URI is on the same
+  site, re-attaches to the pinned document and works forward through at most six steps
+  (username, password, one-time code), each sent once, filling in an isolated world (the
+  values are CDP arguments, never source). Forms post to the same site; a submission that
+  would put fields in a URL is cancelled. At a code step it asks once more, for
+  `bw://<host>#totp` only, and a child of `aac-touchid` fills the code itself. If the page
+  leaves the site it stops. A tab that asks for nothing more is closed; one that wants a
+  device code, a passkey or a captcha stays in front for the user. The agent gets one status
+  (`submitted`, `manual_required`, `not_approved`, `origin_mismatch`, `unavailable`,
+  `unknown`); one sign-in at a time per Mac, cancelled when the agent's tab moves, its
+  `login` ends or the session stops. The site gets the password and every session shares the
+  result; anything running as the same user could still reach the debug endpoint, so this
+  keeps secrets out of agents' context, tabs, logs and the NUC, not out of a hostile local
+  process.
+- **Signing in by hand:** `agent-shoulder signin <id> <url>` (Mac) opens an https page (or
+  `http://localhost`) in a new tab of the agent Chrome through its DevTools HTTP endpoint
+  (`PUT /json/new`, then `/json/activate`). No share includes that tab, so the user signs
+  in there with the Bitwarden extension while the agent waits on its own tab for the
+  signed-in page; the cookies reach every agent tab. Nothing is restarted.
+- **Manual mode:** only for sites that refuse automated browsers (Google):
+  `agent-shoulder manual <id>` quits the agent Chrome itself (refusing while another
+  session uses it), and reopens it with its tabs and without remote debugging. The next
+  `start` restores automation. Agents must not use the extension or bypass a denied Touch
+  ID request.
 - **Bitwarden extension:** on the next launch of a persistent project Chrome on a Mac, a
   profile-local external extension manifest requests the signed Chrome Web Store extension.
   This does not touch personal Chrome or throwaway profiles. Enable the extension when
-  Chrome prompts and sign in to Bitwarden once per profile per Mac, in manual mode. If
+  Chrome prompts and sign in to Bitwarden once per Mac in the agent Chrome. If
   Chrome remembers an uninstall and no longer prompts, reinstall from the
   [official Chrome Web Store listing](https://chromewebstore.google.com/detail/bitwarden-password-manager/nngceckbapebfimnlniiiahkandclblb).
-  Keep autofill on page load off. An unlocked extension in a debug-enabled browser is not
-  isolated from local automation. Lock Bitwarden and quit Chrome before starting a new share.
+  Keep autofill on page load off, and set its vault timeout short (Settings > Account
+  security > Vault timeout: 1 minute, action Lock): an unlocked extension in a debug-enabled
+  browser is not isolated from local automation, and the short timeout keeps it locked
+  except while the user is filling a sign-in.
 - **Checks:** `bin/test test_agent_shoulder` (fakes, no browser; it also runs
   `home/lib/test_agent_shoulder_login.mjs` with Node). `bin/smoke-agent-shoulder`
   is live and opt-in: `--binary <download>` before landing a change (local checks with the

@@ -131,7 +131,17 @@ if os.environ.get("FAKE_CHROME_MODE") == "hang":
 path = "/devtools/browser/" + uuid.uuid4().hex
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = json.dumps({"webSocketDebuggerUrl": "ws://127.0.0.1:%d%s" % (port, path)}).encode()
+        if self.path.startswith("/json/activate/"):
+            with open(os.environ["FAKE_CHROME_LOG"] + ".http", "a") as f:
+                f.write(json.dumps(["GET", self.path]) + "\n")
+            body = b"Target activated"
+        else:
+            body = json.dumps({"webSocketDebuggerUrl": "ws://127.0.0.1:%d%s" % (port, path)}).encode()
+        self.send_response(200); self.end_headers(); self.wfile.write(body)
+    def do_PUT(self):
+        with open(os.environ["FAKE_CHROME_LOG"] + ".http", "a") as f:
+            f.write(json.dumps(["PUT", self.path]) + "\n")
+        body = json.dumps({"id": "ABCDEF0123456789", "type": "page"}).encode()
         self.send_response(200); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a):
         pass
@@ -341,8 +351,9 @@ class PrivateState(Base):
         with mock.patch.object(AS, "PROFILE_ROOT", str(link)):
             with self.assertRaises(AS.Fail):
                 AS.profile_for("project-demo", str(d))
-        # Distinct projects never share a profile directory.
-        self.assertNotEqual(AS.profile_for("project-a", str(d)), AS.profile_for("project-b", str(d)))
+        # Every project shares the one agent profile, so a sign-in is made once for all of them.
+        self.assertEqual(AS.profile_for("project-a", str(d)), AS.profile_for("repo-" + "0" * 16, str(d)))
+        self.assertEqual(AS.profile_for("project-a", str(d)), os.path.join(AS.PROFILE_ROOT, "agent"))
         self.assertTrue(AS.profile_for("scratch-" + "d" * 32, str(d)).startswith(str(d)))
 
 
@@ -428,12 +439,48 @@ class Chrome(Base):
             with self.assertRaisesRegex(AS.Fail, "another program"):
                 AS.ensure_chrome(str(self.profile), "project-demo")
 
-    def test_running_without_debugging_and_startup_timeout(self):
-        os.symlink("host-%d" % os.getpid(), self.profile / "SingletonLock")
+    def sleeper(self, profile):
+        """A stand-in for our Chrome open without remote debugging, holding profile."""
+        proc = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(AS.stop_process, proc, False)
+        os.symlink("host-%d" % proc.pid, profile / "SingletonLock")
+        return proc
+
+    def test_running_without_debugging_is_restarted_with_it(self):
+        old = self.sleeper(self.profile)
         with mock.patch.object(AS, "owns", return_value=True):
-            with self.assertRaisesRegex(AS.Fail, "without remote debugging"):
+            port, proc = AS.ensure_chrome(str(self.profile), "project-demo")
+        self.addCleanup(AS.stop_process, proc)
+        self.assertIsNotNone(old.poll(), "the old Chrome was quit")
+        args = self.started()[-1]
+        self.assertIn("--remote-debugging-port=0", args)
+        self.assertIn("--restore-last-session", args)
+        self.assertNotIn("about:blank", args)
+        # Another program on the profile is never quit.
+        AS.stop_process(proc)
+        (self.profile / "SingletonLock").unlink(missing_ok=True)
+        other = self.sleeper(self.profile)
+        with mock.patch.object(AS, "owns", return_value=False):
+            with self.assertRaisesRegex(AS.Fail, "another program"):
                 AS.ensure_chrome(str(self.profile), "project-demo")
-        os.unlink(self.profile / "SingletonLock")
+        self.assertIsNone(other.poll())
+
+    def test_a_manual_sign_in_in_progress_is_left_alone(self):
+        profile = self.base / "agent"
+        profile.mkdir()
+        chrome = self.sleeper(profile)
+        open(AS.manual_marker(), "w").close()
+        with mock.patch.object(AS, "owns", return_value=True):
+            with self.assertRaisesRegex(AS.Fail, "by hand"):
+                AS.ensure_chrome(str(profile), "project-demo")
+            self.assertIsNone(chrome.poll())
+            past = time.time() - AS.MANUAL_GRACE - 1
+            os.utime(AS.manual_marker(), (past, past))
+            port, proc = AS.ensure_chrome(str(profile), "project-demo")
+        self.addCleanup(AS.stop_process, proc)
+        self.assertIsNotNone(chrome.poll())
+
+    def test_startup_timeout(self):
         with mock.patch.dict(os.environ, {"FAKE_CHROME_MODE": "hang"}), mock.patch.object(AS, "STARTUP_TIMEOUT", 0.3):
             t0 = time.time()
             with self.assertRaisesRegex(AS.Fail, "in time"):
@@ -468,7 +515,7 @@ class LocalShares(Base):
         self.assertGreaterEqual(max(n.get("state", 0) for n in self.notes()), 4)
         started = self.notes()[0]
         self.assertEqual(started["argv"], ["browser", "-y", "-t", "localhost", "-tabs", "new", "-name", "agent-" + sid[:12]])
-        self.assertEqual(started["env"], {"SHOULDER_CHROME_DIR": os.path.join(self.paths["PROFILE_ROOT"], "project-demo")})
+        self.assertEqual(started["env"], {"SHOULDER_CHROME_DIR": os.path.join(self.paths["PROFILE_ROOT"], "agent")})
         state = Path(self.paths["STATE_ROOT"]) / sid / "state.json"
         self.assertEqual(stat.S_IMODE(state.stat().st_mode), 0o600)
 
@@ -613,7 +660,7 @@ class LocalLogin(Base):
 
     def test_login_reaches_the_helper_with_its_context_only(self):
         proc, sid = self.start()
-        path = Path(self.paths["PROFILE_ROOT"]) / "project-demo" / BITWARDEN_MANIFEST
+        path = Path(self.paths["PROFILE_ROOT"]) / "agent" / BITWARDEN_MANIFEST
         self.assertEqual(json.loads(path.read_text()), BITWARDEN_PREFS)
         login = self.login(sid, host="Example.COM")
         out, err = login.communicate(timeout=30)
@@ -721,27 +768,53 @@ class LocalLogin(Base):
         self.assertIn("project browser", err)
         self.assertEqual(self.helper_runs(), [])
 
+    def test_signin_opens_a_tab_no_agent_shares(self):
+        proc, sid = self.start()
+        http_log = Path(str(self.base / "chrome.log") + ".http")
+        for bad in ("http://example.com/login", "javascript:alert(1)", "https://u:p@example.com/", "file:///etc/passwd",
+                    "https://exa mple.com/"):
+            rc, _, err = self.run_helper("signin", sid, bad, cwd=self.repo, extra=self.extra)
+            self.assertEqual(rc, 1, bad)
+        self.assertFalse(http_log.exists())
+        other = make_repo(self.home / "Projects/other2")
+        rc, _, err = self.run_helper("signin", sid, "https://example.com/login", cwd=other, extra=self.extra)
+        self.assertIn("another project", err)
+        rc, out, err = self.run_helper("signin", sid, "https://example.com/login?next=/x", cwd=self.repo, extra=self.extra)
+        self.assertEqual(rc, 0, err)
+        self.assertIn(b"no agent can see", out)
+        calls = [json.loads(l) for l in http_log.read_text().splitlines()]
+        self.assertEqual(calls, [["PUT", "/json/new?https://example.com/login?next=/x"],
+                                 ["GET", "/json/activate/ABCDEF0123456789"]])
+        self.assertEqual(self.run_helper("stop", sid, cwd=self.repo)[0], 0)
+        self.assertEqual(proc.wait(10), 0)
+
     def test_manual_reopens_chrome_without_debugging(self):
         proc, sid = self.start()
-        second, other = self.start()
+        # Another project's session uses the same agent Chrome: manual would end its tab.
+        second, other = self.start(cwd=make_repo(self.home / "Projects/other"))
         rc, _, err = self.run_helper("manual", sid, cwd=self.base, extra=self.extra)
-        self.assertIn("other session", err)
-        self.assertEqual(self.run_helper("stop", other, cwd=self.repo)[0], 0)
-        path = Path(self.paths["PROFILE_ROOT"]) / "project-demo" / BITWARDEN_MANIFEST
+        self.assertIn("other agent sessions use the agent Chrome (other)", err)
+        self.assertEqual(self.run_helper("stop", other, cwd=self.home / "Projects/other")[0], 0)
+        path = Path(self.paths["PROFILE_ROOT"]) / "agent" / BITWARDEN_MANIFEST
         path.unlink()
-        manual = self.launch("manual", sid, cwd=self.base, extra=self.extra)
-        self.assertIn(b"Quit project-demo's Chrome", manual.stdout.readline())
-        self.quit_chrome()  # the user quits it
-        out, err = manual.communicate(timeout=20)
+        lock = Path(self.paths["PROFILE_ROOT"]) / "agent" / "SingletonLock"
+        before = int(os.readlink(lock).rpartition("-")[2])
+        # manual quits the agent Chrome itself: the user is never asked to.
+        manual = self.launch("manual", sid, cwd=self.base, extra=self.extra, env={"FAKE_OWNS": "1"})
+        out, err = manual.communicate(timeout=30)
         self.assertEqual(manual.returncode, 0, err)
+        self.assertTrue(self.wait_for(lambda: os.path.lexists(lock) and
+                                      int(os.readlink(lock).rpartition("-")[2]) != before), "a new Chrome holds it")
         self.assertIn(b"without automation", out)
-        self.assertIn(b"Lock Bitwarden", out)
+        self.assertNotIn(b"Cmd-Q", out)
         self.assertEqual(json.loads(path.read_text()), BITWARDEN_PREFS)
         launches = lambda: [json.loads(l) for l in (self.base / "chrome.log").read_text().splitlines()]
         self.assertTrue(self.wait_for(lambda: len(launches()) == 2), launches())  # the sessions' shared Chrome, then manual's
         last = launches()[-1]
-        self.assertTrue(any(a.startswith("--user-data-dir=") and a.endswith("/profiles/project-demo") for a in last))
+        self.assertTrue(any(a.startswith("--user-data-dir=") and a.endswith("/profiles/agent") for a in last))
         self.assertFalse([a for a in last if "remote-debugging" in a], last)
+        self.assertIn("--restore-last-session", last)
+        self.assertTrue(os.path.exists(os.path.join(self.paths["STATE_ROOT"], "locks", "agent.manual")))
         # Real shoulder ends with its Chrome; the fake one does not, so stop it.
         self.assertEqual(self.run_helper("stop", sid, cwd=self.repo)[0], 0)
         self.assertEqual(proc.wait(10), 0)

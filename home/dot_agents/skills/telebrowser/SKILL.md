@@ -6,9 +6,9 @@ description: "The NUC's fallback browser: a headful Chromium on the NUC with a p
 # Telebrowser
 
 On the NUC, prefer shoulder (`agent-shoulder pair`, load its skill): the user shares a tab of
-the project's Chrome on a Mac. Use telebrowser when that does not fit: the user is away and
+the agent Chrome on a Mac. Use telebrowser when that does not fit: the user is away and
 the work must run unattended, or files must land on the NUC. Its profiles are separate from
-the Macs' project profiles, so a sign-in in one is not in the other. Never repeat an action
+the Macs' agent Chrome, so a sign-in in one is not in the other. Never repeat an action
 that may already have happened in the other browser.
 
 Every project on the NUC has its own Chromium on a shared desktop. The project is the

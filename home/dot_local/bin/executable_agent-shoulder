@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""agent-shoulder: give an agent its own tab in a per-project Chrome, through shoulder.
+"""agent-shoulder: give an agent its own tab in the agent Chrome, through shoulder.
 
-Each project (the main checkout under ~/Projects, worktrees included) has its own
-persistent Chrome profile on each Mac, separate from the user's personal Chrome. Every
-agent session gets a fresh tab in it through a `shoulder browser -tabs new` share and
-sees only that tab and the tabs it opens. A NUC agent asks for a share with `pair`; the
+Every project shares one persistent agent Chrome profile on each Mac, separate from the
+user's personal Chrome, so a site the user signed in to once is signed in for every
+project. Every agent session gets a fresh tab in it through a `shoulder browser -tabs new`
+share and sees only that tab and the tabs it opens; a directory outside git gets a
+throwaway profile instead. A NUC agent asks for a share with `pair`; the
 user runs `agent-shoulder share <id>` on a Mac, which forwards that one share to the NUC
 over SSH. Share codes stay in private state files; agents call the browser with
 `agent-shoulder get|post <id> <endpoint>`.
 
-  agent-shoulder start              (Mac) share a new tab of this project's Chrome; runs until stopped
+  agent-shoulder start              (Mac) share a new tab of the agent Chrome; runs until stopped
   agent-shoulder pair               (NUC) ask for a share from a Mac; runs until stopped
   agent-shoulder share <id>         (Mac, the user) answer a NUC agent's pair request
   agent-shoulder get <id> <endpoint>[?query]
   agent-shoulder post <id> <endpoint>[?query]   (the body comes from stdin)
   agent-shoulder stop <id>
-  agent-shoulder login <id> <host> <harness>   sign the project's Chrome in to host with the
+  agent-shoulder login <id> <host> <harness>   sign the agent Chrome in to host with the
                                     user's Bitwarden login, approved with Touch ID on the Mac
-  agent-shoulder manual <id>        (Mac, the user) reopen the project's Chrome without
-                                    automation for manual sign-in; enable Bitwarden once
-                                    and lock the vault before resuming automation
+  agent-shoulder signin <id> <url>  (Mac) open url in a tab of the agent Chrome that no agent
+                                    sees, in front, for the user to sign in by hand there
+                                    (Bitwarden fills it); the agent's tab gets the sign-in
+  agent-shoulder manual <id>        (Mac, the user) reopen the agent Chrome without automation,
+                                    for sites such as Google that refuse automated browsers;
+                                    the next start restores automation by itself
 
 Both `start` and `pair` print `ready <id> <project>` once the tab is shared. This is
 browser-level separation against accidents, not a sandbox against the same Unix user.
@@ -55,6 +59,12 @@ HOME = os.path.expanduser("~")
 STATE_ROOT = os.path.join(HOME, ".cache", "agent-shoulder")
 SHOULDER_SESSIONS = os.path.join(HOME, "Library", "Caches", "shoulder")  # shoulder's own, per share
 PROFILE_ROOT = os.path.join(HOME, "Library", "Application Support", "Agent Shoulder", "profiles")
+# The one profile every project uses (PROFILE_ROOT/agent). bin/smoke-agent-shoulder points it at
+# a disposable one with AGENT_SHOULDER_PROFILE, so a live check never touches the real sign-ins.
+SHARED = os.environ.get("AGENT_SHOULDER_PROFILE") or "agent"
+if not re.fullmatch(r"agent|smoke-[0-9a-f]{8,32}", SHARED):
+    SHARED = "agent"
+MANUAL_GRACE = 300  # seconds a manual sign-in window is left alone by start
 PROJECTS = os.path.join(HOME, "Projects")
 SHOULDER = os.path.join(HOME, ".local", "bin", "shoulder")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -65,29 +75,33 @@ IS_MAC = sys.platform == "darwin"
 
 PAIR_TTL = 600
 STARTUP_TIMEOUT = 20
+QUIT_TIMEOUT = 20
 REQUEST_TIMEOUT = 130
 
 LOGIN_HELPER = os.path.join(HOME, ".local", "libexec", "agent-shoulder-login.mjs")
 NODE = None  # the Node that runs LOGIN_HELPER: the newest nvm one (trusted_node)
 POLL = 0.5  # how often a share's supervisor looks for work
-LOGIN_TIMEOUT = 300  # covers aac-touchid's 240 s for the approval
+LOGIN_TIMEOUT = 480  # covers aac-touchid's 240 s approval, the steps and a second approval for a code
 FRAME_LIMIT = 1024  # one control message between a Mac and the NUC
 LOGIN_STATUSES = ("submitted", "manual_required", "not_approved", "origin_mismatch", "unavailable", "unknown")
 UNKNOWN_LOGIN = "Login outcome unknown; check the site before trying again."
 LOGIN_MESSAGES = {
-    "submitted": "submitted: the sign-in form was sent once, in a private tab of the project's Chrome. "
-                 "Read the site again (a plain navigate or reload) to see whether you are signed in; if it "
-                 "wants a code, a passkey or a captcha, ask the user to finish in that Chrome window. Never "
-                 "send the login again.",
-    "manual_required": "manual_required: this sign-in needs the user (Google, an unsupported or multi-step "
-                       "form, a code, a passkey or a captcha). Ask them to finish it in the project's Chrome "
-                       "window on the Mac.",
+    "submitted": "submitted: the sign-in was sent in a private tab of the agent Chrome, each step once "
+                 "(username, password, and a one-time code when the site asked for one and the user approved "
+                 "it). Read the site again (a plain navigate or reload) to see whether you are signed in; if it "
+                 "still wants a device code, a passkey or a captcha, that tab is in front: tell the user in one "
+                 "line and wait on your own tab (get wait) until you are signed in. Never send the login again.",
+    "manual_required": "manual_required: this sign-in needs the user (Google, a captcha, a passkey, an "
+                       "unsupported form, or a step that did not finish). Run `agent-shoulder signin <id> "
+                       "<login url>`, tell the user in one line, and wait on your own tab (get wait) until you "
+                       "are signed in.",
     "not_approved": "not_approved: the user declined, the approval timed out, or Bitwarden has no single "
                     "login for this host. Do not ask again; ask the user.",
     "origin_mismatch": "origin_mismatch: your current tab must be the site's login page itself "
-                       "(https://<host>/..., no query or fragment), and the Bitwarden item's URI must be "
-                       "that same origin. Nothing was filled.",
-    "unavailable": "unavailable: the sign-in could not run (another one for this project is in progress, or "
+                       "(https://<host>/..., no query or fragment), the Bitwarden item's URI must be on that "
+                       "same site (the exact host on shared hosts such as github.io), and the form must post to "
+                       "that site. No password was filled.",
+    "unavailable": "unavailable: the sign-in could not run (another sign-in is in progress, or "
                    "Chrome, Node or aac-touchid is unavailable on the Mac). Ask the user before trying again.",
     "unknown": UNKNOWN_LOGIN,
 }
@@ -329,16 +343,60 @@ def owns(pid, profile):
     return args.startswith(CHROME + " ") and (" --user-data-dir=%s " % profile) in args
 
 
+def browser_of(project):
+    """The Chrome a project's sessions use: the shared agent Chrome, or a scratch session's own."""
+    return project if project.startswith("scratch-") else SHARED
+
+
 def lock_file(project, suffix):
-    return open(os.path.join(private_dir(os.path.join(state_root(), "locks")), project + suffix), "w")
+    name = browser_of(project) + suffix
+    return open(os.path.join(private_dir(os.path.join(state_root(), "locks")), name), "w")
 
 
 @contextlib.contextmanager
 def project_lock(project):
-    """Starting or reopening project's Chrome, one at a time."""
+    """Starting, restarting or reopening a Chrome, one at a time."""
     with lock_file(project, ".lock") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+def manual_marker():
+    return os.path.join(private_dir(os.path.join(state_root(), "locks")), SHARED + ".manual")
+
+
+def in_manual(profile):
+    """Whether the user opened the agent Chrome for a manual sign-in recently (it is left alone)."""
+    try:
+        return profile.endswith(os.sep + SHARED) and now() - os.lstat(manual_marker()).st_mtime < MANUAL_GRACE
+    except OSError:
+        return False
+
+
+def quit_chrome(pid, profile, project):
+    """Quit our own Chrome on profile (never another program's) and wait for it to go. Chrome
+    saves its session on SIGTERM, so the next launch can restore its tabs."""
+    if not owns(pid, profile):
+        raise Fail("another program holds %s's profile; quit it and retry" % browser_of(project))
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
+    deadline = now() + QUIT_TIMEOUT
+    while chrome_pid(profile) is not None and now() < deadline:
+        sleep(0.2)
+    if chrome_pid(profile) is not None:
+        raise Fail("the %s Chrome did not quit in time" % browser_of(project))
+
+
+def launch_chrome(profile, debug=True, restore=False):
+    if not os.path.exists(CHROME):
+        raise Fail("Google Chrome is not installed at %s" % CHROME)
+    args = [CHROME, "--user-data-dir=" + profile]
+    if debug:
+        args.append("--remote-debugging-port=0")
+    args += ["--no-first-run", "--no-default-browser-check"]
+    args += ["--restore-last-session"] if restore else ["about:blank"]
+    return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def ensure_bitwarden(profile, project):
@@ -370,35 +428,37 @@ def ensure_chrome(profile, project):
     """Reuse the live Chrome on profile, or start one. Returns (port, Popen or None)."""
     with project_lock(project):
         pid = chrome_pid(profile)
+        restore = False
         if pid is not None:
             if not owns(pid, profile):
-                raise Fail("another program holds %s's profile; quit it and retry" % project)
+                raise Fail("another program holds %s's profile; quit it and retry" % browser_of(project))
             port = devtools_port(profile)
-            if port is None:
-                raise Fail("%s's Chrome is running without remote debugging; quit it and retry" % project)
-            return port, None
-        if not os.path.exists(CHROME):
-            raise Fail("Google Chrome is not installed at %s" % CHROME)
+            if port is not None:
+                return port, None
+            # Our Chrome, open without remote debugging (after `manual`, or started by hand): no
+            # agent can be using it, so restart it with debugging and its tabs restored, unless the
+            # user is in the middle of a manual sign-in there.
+            if in_manual(profile):
+                raise Fail("the user is signing in by hand in the agent Chrome (agent-shoulder manual); "
+                           "try again in a few minutes")
+            quit_chrome(pid, profile, project)
+            restore = True
         try:
             os.unlink(os.path.join(profile, "DevToolsActivePort"))
         except FileNotFoundError:
             pass
         ensure_bitwarden(profile, project)
-        proc = subprocess.Popen(
-            [CHROME, "--user-data-dir=" + profile, "--remote-debugging-port=0", "--no-first-run",
-             "--no-default-browser-check", "about:blank"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True)
+        proc = launch_chrome(profile, restore=restore)
         deadline = now() + STARTUP_TIMEOUT
         while now() < deadline:
             port = devtools_port(profile)
             if port is not None:
                 return port, proc
             if proc.poll() is not None:
-                raise Fail("%s's Chrome exited while starting" % project)
+                raise Fail("the %s Chrome exited while starting" % browser_of(project))
             sleep(0.2)
         stop_process(proc)
-        raise Fail("%s's Chrome did not open remote debugging in time" % project)
+        raise Fail("the %s Chrome did not open remote debugging in time" % browser_of(project))
 
 
 def profile_for(project, directory):
@@ -406,7 +466,7 @@ def profile_for(project, directory):
         return private_dir(os.path.join(directory, "profile"))
     os.makedirs(os.path.dirname(PROFILE_ROOT), exist_ok=True)
     private_dir(PROFILE_ROOT)
-    return private_dir(os.path.join(PROFILE_ROOT, project))
+    return private_dir(os.path.join(PROFILE_ROOT, SHARED))
 
 
 # ---------------------------------------------------------------- shoulder
@@ -848,7 +908,7 @@ def serve_remote_login(inbox, tunnel, login):
 # ---------------------------------------------------------------- Mac: start, share, serve
 
 def serve(project, session, remote=None, cwd=None):
-    """Share a new tab of project's Chrome until stopped. remote: the NUC socket path to forward to."""
+    """Share a new tab of the project's Chrome (the agent Chrome) until stopped. remote: the NUC socket path to forward to."""
     directory = session_dir(session, create=True)
     shoulder = tunnel = chrome = port = login = None
     errors = []
@@ -899,10 +959,11 @@ def serve(project, session, remote=None, cwd=None):
             # Tell the NUC this Mac answers login requests (an older Mac never says so).
             send_frame(tunnel.stdin, {"t": "hello", "v": 1})
             write_state(directory, {"role": "share", "status": "ready", "project": project, "cwd": cwd,
-                                    "pid": os.getpid(), "created": now()})
+                                    "pid": os.getpid(), "created": now(), "profile": profile})
         else:
             write_state(directory, {"role": "local", "status": "ready", "project": project, "cwd": cwd,
-                                    "pid": os.getpid(), "created": now(), "port": port, "code": code})
+                                    "pid": os.getpid(), "created": now(), "port": port, "code": code,
+                                    "profile": profile})
         login = LoginRunner(project, local, "NUC" if remote else "this Mac", profile)
         print("ready %s %s" % (session, project), flush=True)
         while True:
@@ -959,7 +1020,7 @@ def cmd_share(session):
     if out.returncode != 0:
         raise Fail("the NUC refused: %s" % (out.stderr.strip().splitlines() or ["no answer"])[-1][:200])
     project, remote = parse_resolve(out.stdout, session)
-    print("Sharing a new tab of %s's Chrome with the NUC agent (session %s). Ctrl-C stops."
+    print("Sharing a new tab of the agent Chrome with the NUC agent of %s (session %s). Ctrl-C stops."
           % (project, session[:8]), flush=True)
     return serve(project, session, remote=remote)
 
@@ -1241,7 +1302,7 @@ def cmd_stop(session):
 
 
 def cmd_login(session, host, harness, out=None, err=None):
-    """Ask the Mac sharing this session to sign its project's Chrome in to host, and wait for the
+    """Ask the Mac sharing this session to sign the agent Chrome in to host, and wait for the
     status. One request at a time per session; the request goes when this returns."""
     out = out or sys.stdout
     err = err or sys.stderr
@@ -1273,7 +1334,7 @@ def cmd_login(session, host, harness, out=None, err=None):
     except FileExistsError:
         raise Fail("Login already in progress")
     where = "the Mac sharing this session" if state.get("role") == "remote" else "this Mac"
-    print("Asking to sign %s's Chrome in to %s; approve it with Touch ID on %s." % (project, host, where),
+    print("Asking to sign the agent Chrome in to %s for %s; approve it with Touch ID on %s." % (host, project, where),
           file=err, flush=True)
     status = None
     try:
@@ -1297,7 +1358,7 @@ def cmd_login(session, host, harness, out=None, err=None):
 
 
 def live_sessions(project):
-    """Sessions on this Mac using project's Chrome: (id, state)."""
+    """Sessions on this Mac sharing a tab of project's Chrome (the agent Chrome): (id, state)."""
     root = state_root()
     found = []
     for name in os.listdir(root):
@@ -1307,45 +1368,92 @@ def live_sessions(project):
             state = read_state(os.path.join(root, name))
         except (Fail, ValueError, OSError):
             continue
-        if state and state.get("project") == project and state.get("role") in ("local", "share") \
-                and alive(state.get("pid")):
+        if state and state.get("profile") == profile_for(project, None) \
+                and state.get("role") in ("local", "share") and alive(state.get("pid")):
             found.append((name, state))
     return found
 
 
-def cmd_manual(session, wait=120):
-    """For the user: reopen session's project Chrome with no remote debugging, so they can sign
-    in by hand where a site refuses automated browsers. Agents need a new session afterwards."""
+def vet_signin_url(url):
+    """A page to open for the user: https (or http on this Mac's loopback), no credentials."""
+    if not isinstance(url, str) or len(url) > 2048 or any(ord(c) < 33 or ord(c) == 127 for c in url):
+        raise Fail("not a URL")
+    u = urllib.parse.urlsplit(url)
+    local = u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1")
+    if (u.scheme != "https" and not local) or not u.hostname or u.username or u.password:
+        raise Fail("signin opens https pages only (or http://localhost), without credentials in the URL")
+    return urllib.parse.urlunsplit(u)
+
+
+def cmd_signin(session, url, out=None):
+    """Open url in a new tab of the agent Chrome that no share includes, in front, so the user
+    signs in there by hand (Bitwarden's extension can fill it). The cookies reach every agent
+    tab; the agent never sees that tab or its fields."""
+    out = out or sys.stdout
     if not IS_MAC:
-        raise Fail("manual runs on the Mac that has the project's Chrome")
+        raise Fail("signin runs on the Mac that has the agent Chrome; from the NUC, ask the user to "
+                   "open the page in a new tab (Cmd-T) of the agent Chrome")
+    url = vet_signin_url(url)
+    _, state = load(session)
+    if not state or state.get("role") not in ("local",):
+        raise Fail("no such session on this Mac (stopped?)")
+    check_owner(state)
+    project = state.get("project", "")
+    if project.startswith("scratch-"):
+        raise Fail("a throwaway profile keeps no sign-ins: start the session in a git checkout")
+    profile = profile_for(project, None)
+    port = devtools_port(profile)
+    if port is None:
+        raise Fail("the agent Chrome is not running with automation; start a session first")
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("PUT", "/json/new?" + urllib.parse.quote(url, safe=":/?&=%#+@,;"))
+        resp = conn.getresponse()
+        info = json.loads(resp.read() or b"{}") if resp.status == 200 else {}
+        target = info.get("id")
+        if isinstance(target, str) and re.fullmatch(r"[A-Za-z0-9]{8,64}", target):
+            conn.request("GET", "/json/activate/" + target)
+            conn.getresponse().read()
+        conn.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        target = None
+    if not target:
+        raise Fail("could not open the page in the agent Chrome")
+    print("Opened %s in a tab of the agent Chrome that no agent can see. Ask the user to sign in "
+          "there (Bitwarden can fill it), then wait on your own tab (get wait) for the signed-in page; "
+          "they need not tell you." % urllib.parse.urlsplit(url).hostname, file=out)
+    return 0
+
+
+def cmd_manual(session, wait=120):
+    """For the user: reopen the agent Chrome with no remote debugging, so they can sign in by
+    hand where a site refuses automated browsers (Google). The next start restarts it with
+    automation by itself, once the user quit it or MANUAL_GRACE has passed."""
+    if not IS_MAC:
+        raise Fail("manual runs on the Mac that has the agent Chrome")
     _, state = load(session)
     if not state or state.get("role") not in ("local", "share"):
         raise Fail("no such session on this Mac (stopped?)")
     project = state.get("project", "")
     if not PROJECT_RE.fullmatch(project) or project.startswith("scratch-"):
         raise Fail("a throwaway profile keeps no sign-ins: start the session in a project checkout")
-    others = [name for name, _ in live_sessions(project) if name != session]
+    others = sorted({s.get("project", "?").removeprefix("project-") for name, s in live_sessions(project)
+                     if name != session})
     if others:
-        raise Fail("%d other session(s) use %s's Chrome; stop them first" % (len(others), project))
+        raise Fail("other agent sessions use the agent Chrome (%s); manual would end their tabs. "
+                   "Use `agent-shoulder signin` instead unless the site refuses automated browsers"
+                   % ", ".join(others))
     profile = profile_for(project, None)
-    if chrome_pid(profile) is not None:
-        print("Quit %s's Chrome (Cmd-Q in one of its windows, not your personal Chrome); waiting up to %d s."
-              % (project, wait), flush=True)
-        deadline = now() + wait
-        while chrome_pid(profile) is not None and now() < deadline:
-            sleep(0.5)
     with project_lock(project):
-        if chrome_pid(profile) is not None:
-            raise Fail("%s's Chrome is still running; quit it and run manual again" % project)
-        if not os.path.exists(CHROME):
-            raise Fail("Google Chrome is not installed at %s" % CHROME)
+        pid = chrome_pid(profile)
+        if pid is not None:
+            quit_chrome(pid, profile, project)
         ensure_bitwarden(profile, project)
-        subprocess.Popen([CHROME, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
-                          "about:blank"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-    print("Opened %s's Chrome without automation. Open the site there and sign in. "
-          "If Chrome prompts, confirm Bitwarden once for this profile. "
-          "Lock Bitwarden and quit Chrome (Cmd-Q) before an agent starts a new session." % project)
+        with open(manual_marker(), "w"):
+            pass
+        launch_chrome(profile, debug=False, restore=True)
+    print("Reopened the agent Chrome without automation, with its tabs. Sign in there (Bitwarden can "
+          "fill it). Nothing else to do: the agent's next session restarts it with automation.")
     return 0
 
 
@@ -1356,7 +1464,7 @@ def main(argv):
         return 0
     cmd, args = argv[0], argv[1:]
     arity = {"start": 0, "pair": 0, "share": 1, "resolve": 1, "receive": 1, "get": 2, "post": 2, "stop": 1,
-             "login": 3, "manual": 1}
+             "login": 3, "manual": 1, "signin": 2}
     if cmd not in arity or len(args) != arity[cmd]:
         print(__doc__.strip(), file=sys.stderr)
         return 2
@@ -1379,6 +1487,8 @@ def main(argv):
             return cmd_login(*args)
         if cmd == "manual":
             return cmd_manual(args[0])
+        if cmd == "signin":
+            return cmd_signin(*args)
         body = sys.stdin.buffer.read() if cmd == "post" and not sys.stdin.isatty() else (b"" if cmd == "post" else None)
         return request(args[0], cmd.upper(), args[1], body)
     except Fail as e:
