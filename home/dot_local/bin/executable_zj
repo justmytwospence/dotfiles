@@ -13,6 +13,9 @@ worktrees as tabs), driven from the keyboard.
 The keyed subcommands run as Zellij background commands (`Run ... { background true }`):
 no pane opens, the focused pane stays focused and its id is ZELLIJ_ORIGIN_PANE_ID, the
 working directory is that pane's, and `zellij prompt` draws the questions over it.
+
+Where PiFi's CLI is on PATH, a session zj opens or switches to starts PiFi's client daemon
+and, the first time, mirrors the project of the same name (docs/zellij.md).
 """
 from __future__ import annotations
 
@@ -135,6 +138,16 @@ def switch_to(name: str, root: Path, running: bool | None) -> None:
                        capture_output=True, text=True, check=True)
     action("switch-session", name)
     wait_for_client(name)
+    pifi_client(name)
+
+
+def pifi_client(name: str) -> None:
+    """Start PiFi's client daemon for this session and, once, mirror its project."""
+    if not shutil.which("pifi"):
+        return
+    for args in (["client", "daemon", "--kind", "zellij", "--session", name, "--ensure"],
+                 ["clients", "bind", f"zellij:{name}", "--project", name, "--if-unbound"]):
+        subprocess.Popen(["pifi", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def open_project(path: Path) -> None:
@@ -147,14 +160,15 @@ def open_project(path: Path) -> None:
         if worktree:
             focus_tab(name, worktree)
         return
-    if worktree:
-        def later():
-            try:
-                wait_for_client(name)
+    def later():
+        try:
+            wait_for_client(name)
+            pifi_client(name)
+            if worktree:
                 focus_tab(name, worktree)
-            except (RuntimeError, OSError) as err:
-                print(f"zj: {err}", file=sys.stderr)
-        threading.Thread(target=later, daemon=True).start()
+        except (RuntimeError, OSError) as err:
+            print(f"zj: {err}", file=sys.stderr)
+    threading.Thread(target=later, daemon=True).start()
     os.chdir(root)
     sys.exit(subprocess.call(["zellij", "attach", "--create", name]))
 

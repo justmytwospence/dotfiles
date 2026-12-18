@@ -155,5 +155,81 @@ class Zellij(unittest.TestCase):
             self.assertIn('default_mode "locked"', preset.stdout)
 
 
+def load_zj():
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("zj", str(ROOT / "dot_local/bin/executable_zj"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class ZjPifiClient(unittest.TestCase):
+    """zj makes each session it opens a PiFi client; nothing runs, every command is stubbed."""
+
+    DAEMON = ["pifi", "client", "daemon", "--kind", "zellij", "--session", "proj", "--ensure"]
+    BIND = ["pifi", "clients", "bind", "zellij:proj", "--project", "proj", "--if-unbound"]
+
+    def setUp(self):
+        from unittest import mock
+        self.mock = mock
+        self.zj = load_zj()
+
+    def spawned(self, which):
+        with self.mock.patch.object(self.zj.shutil, "which", lambda name: which if name == "pifi" else None), \
+                self.mock.patch.object(self.zj.subprocess, "Popen") as popen:
+            self.zj.pifi_client("proj")
+        return [c.args[0] for c in popen.call_args_list]
+
+    def test_starts_the_daemon_and_binds_the_project_once(self):
+        self.assertEqual(self.spawned("/x/pifi"), [self.DAEMON, self.BIND])
+
+    def test_nothing_without_pifi(self):
+        self.assertEqual(self.spawned(None), [])
+
+    def test_switch_to_starts_it_after_the_client_arrives(self):
+        calls = []
+        zj = self.zj
+        with self.mock.patch.object(zj, "action", lambda *a, **k: calls.append(("action", a[0]))), \
+                self.mock.patch.object(zj, "wait_for_client", lambda name: calls.append(("wait", name))), \
+                self.mock.patch.object(zj, "pifi_client", lambda name: calls.append(("pifi", name))):
+            zj.switch_to("proj", Path("/tmp"), True)
+        self.assertEqual(calls, [("action", "switch-session"), ("wait", "proj"), ("pifi", "proj")])
+
+    def test_attaching_from_outside_starts_it_with_or_without_a_worktree(self):
+        import threading
+        zj = self.zj
+        for worktree in (None, Path("/tmp/proj/.worktrees/b")):
+            with self.subTest(worktree=worktree):
+                calls, done = [], threading.Event()
+
+                def pifi(name):
+                    calls.append(("pifi", name))
+                    if not worktree:
+                        done.set()
+
+                def focus(session, path):
+                    calls.append(("focus", path))
+                    done.set()
+
+                def attach(cmd):
+                    # The thread's last call must land while the stubs are still in place.
+                    self.assertTrue(done.wait(5), "the attach thread never finished")
+                    calls.append(("attach", cmd[-1]))
+                    return 0
+                with self.mock.patch.object(zj, "INSIDE", False), \
+                        self.mock.patch.object(zj, "project_of", lambda p: ("proj", Path("/tmp"), worktree)), \
+                        self.mock.patch.object(zj, "wait_for_client", lambda name: calls.append(("wait", name))), \
+                        self.mock.patch.object(zj, "focus_tab", focus), \
+                        self.mock.patch.object(zj, "pifi_client", pifi), \
+                        self.mock.patch.object(zj.os, "chdir", lambda p: None), \
+                        self.mock.patch.object(zj.subprocess, "call", attach):
+                    with self.assertRaises(SystemExit):
+                        zj.open_project(Path("/tmp"))
+                expected = [("wait", "proj"), ("pifi", "proj")] + ([("focus", worktree)] if worktree else [])
+                self.assertEqual(calls, expected + [("attach", "proj")])
+
+
 if __name__ == "__main__":
     unittest.main()

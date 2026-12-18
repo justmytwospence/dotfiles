@@ -27,6 +27,9 @@ codex:yes)
     echo "codex resume --last" ;;
 opencode:yes)
     echo "opencode --continue" ;;
+pifi:*)
+    # PiFi views set their own resurrect command (`pifi tui <id>`): keep it.
+    printf '%s\n' "$cmd" ;;
 *)
     printf '%s\n' "$cmd" ;;
 esac
