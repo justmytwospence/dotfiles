@@ -179,7 +179,7 @@ stay dark** (Tomorrow Night). Until that is fixed upstream, `Ctrl-b :` > "Dark/l
 ## What you lose against herdr
 
 - **The sidebar's per-agent extras**: cache-guard's `❄ 664k`/`⧗ 8m`, pi-herdr's `$bg`,
-  `$pr`, `$drift`, worktree-reaper's `$landed`, marimo's running cell. Zellij has no place
+  `$pr`, `$drift`, marimo's running cell. Zellij has no place
   for them without a plugin of our own; the inbox shows state and the agent's own message.
 - **agent-cycle's order** (cache-expiring agents early, `Ctrl-b Ctrl-Enter` skipping a
   repo): `Ctrl-b Enter` follows Zellij's own order.

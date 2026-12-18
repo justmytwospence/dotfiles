@@ -755,6 +755,17 @@ fi
 if [ -d "$HOME/.cache/raycast-extensions/src" ]; then
     rm -rf "$HOME/.cache/raycast-extensions/src" && gone "~/.cache/raycast-extensions/src"
 fi
+# 2026-12-17: herdr's worktree-reaper plugin: PiFi removes landed worktrees itself (pifi#49).
+# Dropping its pin also uninstalls it (25-herdr-plugins); this covers a host whose plugin outlived
+# that, and its state and config directories.
+if command -v herdr >/dev/null 2>&1 && herdr plugin list 2>/dev/null | grep -q '^- worktree-reaper '; then
+    herdr plugin uninstall worktree-reaper >/dev/null && gone "herdr plugin worktree-reaper"
+fi
+for reaper_dir in "$HOME/.local/state/herdr/plugins/worktree-reaper" "$HOME/.config/herdr/plugins/config/worktree-reaper"; do
+    if [ -e "$reaper_dir" ]; then
+        rm -rf "$reaper_dir" && gone "$reaper_dir"
+    fi
+done
 return 0
 }
 run converge_retired
