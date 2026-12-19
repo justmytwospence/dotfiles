@@ -580,6 +580,16 @@ class AgyConfig(unittest.TestCase):
             self.assertEqual(json.loads((b / ".opencode/opencode.jsonc").read_text()), {"mcp": {"other": {"enabled": True}}})
             self.assertEqual(json.loads((b / ".agents/mcp_config.json").read_text()), {"mcpServers": {"other": {"serverUrl": "u"}}})
 
+    def test_repo_defined_server_is_not_edited(self):
+        servers = {"s": {"url": "https://x", "enabled": False, "repos": ["a"]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            projects = self._scoped_tree(tmp)
+            (projects / "a/.pi").mkdir()
+            own = json.dumps({"mcpServers": {"s": {"type": "http", "url": "https://own"}}})
+            (projects / "a/.pi/mcp.json").write_text(own)
+            self._run_scoped(projects, servers)
+            self.assertEqual((projects / "a/.pi/mcp.json").read_text(), own)
+
     def test_tracked_worktreeinclude_is_left_alone(self):
         servers = {"s": {"url": "https://x", "enabled": False, "repos": ["a"]}}
         with tempfile.TemporaryDirectory() as tmp:

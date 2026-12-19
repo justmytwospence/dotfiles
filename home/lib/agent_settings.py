@@ -607,9 +607,12 @@ def _enable_in(checkout, name, server):
     rel = ".pi/mcp.json"
     path = os.path.join(checkout, rel)
     data = json.load(open(path)) if os.path.exists(path) else {}
-    data.setdefault("mcpServers", {}).setdefault(name, {})["enabled"] = True
-    if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-        changed.append(rel)
+    entry = data.setdefault("mcpServers", {}).setdefault(name, {})
+    # A repo that defines the server itself (a url or command) is not ours to edit.
+    if not (entry.get("url") or entry.get("command")):
+        entry["enabled"] = True
+        if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
+            changed.append(rel)
     # Codex: project config layers merge table by table.
     rel = ".codex/config.toml"
     path = os.path.join(checkout, rel)
