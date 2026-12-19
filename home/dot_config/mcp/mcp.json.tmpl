@@ -6,6 +6,7 @@
 {{-     if not (has $.host $s.hosts) -}}
 {{-       $_ := set $s "enabled" false -}}
 {{-       $_ := unset $s "projects" -}}
+{{-       $_ := unset $s "repos" -}}
 {{-     end -}}
 {{-     $_ := unset $s "hosts" -}}
 {{-   end -}}

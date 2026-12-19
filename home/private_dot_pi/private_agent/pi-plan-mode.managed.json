@@ -39,7 +39,7 @@
     },
     "mcp": {
       "label": "MCP servers",
-      "description": "Connected MCP servers (Context7 docs, Paperless documents, a Chrome browser, TabPFN predictions on tabular data, Vercel docs, projects, deployments, and logs).",
+      "description": "Connected MCP servers for this project (for example Paperless documents, a Chrome browser, TabPFN predictions, Vercel deployments and logs).",
       "mcp": true,
       "enabled": false,
       "extensions": [

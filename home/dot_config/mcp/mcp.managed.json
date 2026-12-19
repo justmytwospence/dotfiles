@@ -4,7 +4,7 @@
     "to ~/.config/mcp/mcp.json.",
     "The one place the shared server set is declared. pi reads it through the",
     "~/.pi/agent/mcp.json symlink; chezmoi's modify_ scripts merge it into Claude",
-    "Code's ~/.claude.json (minus context7, which the plugin provides), Codex's",
+    "Code's ~/.claude.json, Codex's",
     "~/.codex/config.toml and Antigravity's ~/.gemini/config/mcp_config.json, and",
     "opencode.jsonc.tmpl renders opencode's mcp block from it, so `chezmoi apply`",
     "after an edit reaches every harness.",
@@ -18,10 +18,13 @@
     "oauth.scope is pi-only: vercel advertises only openid, so without offline_access it issues",
     "no refresh token and pi must sign in again every hour. cloudflare's lists the scopes pi asks",
     "for (DNS write included); after changing it, sign in again (pi mcp login cloudflare).",
-    "enabled: false + projects: <marker> scopes a server to the repos in ~/Projects that contain",
-    "<marker>: off at user level in every harness, switched on per repo on each chezmoi apply",
-    "(Claude Code: local scope in ~/.claude.json; pi, Codex, opencode: an enabled override in the",
-    "repo's .pi/mcp.json, .codex/config.toml, .opencode/opencode.jsonc, kept out of git status).",
+    "enabled: false + projects (a marker, or a list of markers) and/or repos (directory names under",
+    "~/Projects; \".\" is ~/Projects itself) scopes a server: off at user level in every harness, switched",
+    "on on each chezmoi apply in the repos that contain a marker or are listed, in their existing",
+    ".worktrees/* checkouts and (through an untracked .worktreeinclude that PiFi reads) in new worktrees,",
+    "and switched off again in checkouts that stop matching (Claude Code: local scope in ~/.claude.json,",
+    "main checkouts only; pi, Codex, opencode: an enabled override in the checkout's .pi/mcp.json,",
+    ".codex/config.toml, .opencode/opencode.jsonc, kept out of git status).",
     "hosts: [<host>, ...] (chezmoi .host values) limits a server to those machines: on every other",
     "host it is written with enabled: false in every harness (Claude Code: removed), so a server",
     "that needs something only one machine has (a local service, a command) stays off elsewhere."
@@ -34,7 +37,17 @@
       "oauth": {
         "clientId": "paperless-mcp",
         "callbackPort": 8765
-      }
+      },
+      "enabled": false,
+      "repos": [
+        "bayesDAG",
+        "bayesian-workflow",
+        "bio-discovery",
+        "crf-proteomics",
+        "effort-cubes",
+        "pacer",
+        "pymc-ledger"
+      ]
     },
     "boglefolio": {
       "type": "http",
@@ -43,7 +56,15 @@
       "oauth": {
         "clientId": "boglefolio-mcp",
         "callbackPort": 8765
-      }
+      },
+      "enabled": false,
+      "repos": [
+        ".",
+        "boglefolio",
+        "finances",
+        "ynab-bot",
+        "ynab-mcp"
+      ]
     },
     "strava": {
       "type": "http",
@@ -52,7 +73,24 @@
       "oauth": {
         "clientId": "strava-mcp",
         "callbackPort": 8765
-      }
+      },
+      "enabled": false,
+      "repos": [
+        ".",
+        "bikefit",
+        "effort-cubes",
+        "effort-curves",
+        "effort-curves-iq",
+        "firsttracks",
+        "fkt",
+        "groundcover",
+        "nextjs",
+        "pacer",
+        "strava-mcp",
+        "ultrasignup-analysis",
+        "vertfarm",
+        "vertmill"
+      ]
     },
     "garmin": {
       "type": "http",
@@ -61,7 +99,20 @@
       "oauth": {
         "clientId": "garmin-mcp",
         "callbackPort": 8765
-      }
+      },
+      "enabled": false,
+      "repos": [
+        ".",
+        "effort-cubes",
+        "effort-curves",
+        "effort-curves-iq",
+        "firsttracks",
+        "garmin-mcp",
+        "groundcover",
+        "pacer",
+        "ultrasignup-analysis",
+        "vertmill"
+      ]
     },
     "inoreader": {
       "type": "http",
@@ -70,7 +121,16 @@
       "oauth": {
         "clientId": "inoreader-mcp",
         "callbackPort": 8765
-      }
+      },
+      "enabled": false,
+      "repos": [
+        ".",
+        "blog",
+        "InoInk",
+        "inoreader-mcp",
+        "inoreader-obsidian",
+        "sd-plugins"
+      ]
     },
     "cloudflare": {
       "type": "http",
@@ -78,27 +138,61 @@
       "oauth": {
         "scope": "offline_access user:read account:read zone.read dns.read dns.write registrar-domains.read page.write account-api-tokens.write"
       },
-      "description": "Cloudflare API (whole account, via code mode): DNS, Registrar (domain search, availability and prices), Workers, Pages, R2, zones, settings and account API tokens. Sign in again after scope changes."
-    },
-    "context7": {
-      "type": "http",
-      "url": "https://mcp.context7.com/mcp",
-      "description": "Up-to-date library and API documentation for any package."
+      "description": "Cloudflare API (whole account, via code mode): DNS, Registrar (domain search, availability and prices), Workers, Pages, R2, zones, settings and account API tokens. Sign in again after scope changes.",
+      "enabled": false,
+      "repos": [
+        ".",
+        "29ers",
+        "analysis",
+        "bikefit",
+        "blog",
+        "collie",
+        "effort-curves",
+        "firsttracks",
+        "gini",
+        "groundcover",
+        "herdr-web-ui",
+        "homelab",
+        "life-calendar",
+        "pifi",
+        "swipe-sort",
+        "vertmill"
+      ]
     },
     "tabpfn": {
       "type": "http",
       "url": "https://api.priorlabs.ai/mcp/server",
-      "description": "TabPFN (Prior Labs): predict, classify or impute a column of any tabular data you meet (CSV or inline rows) in one call, with no model to train or code to write. Usage bills the connected Prior Labs account."
+      "description": "TabPFN (Prior Labs): predict, classify or impute a column of any tabular data you meet (CSV or inline rows) in one call, with no model to train or code to write. Usage bills the connected Prior Labs account.",
+      "enabled": false,
+      "repos": [
+        ".",
+        "analysis",
+        "bio-discovery",
+        "crf-proteomics",
+        "fieldgoal-cpfr",
+        "fieldgoal-forecasting",
+        "insider-signal-model",
+        "matchmaker",
+        "mozilla",
+        "pacer",
+        "strella",
+        "toptal",
+        "ultrasignup-analysis",
+        "vo-data"
+      ]
     },
     "vercel": {
       "type": "http",
       "url": "https://mcp.vercel.com",
       "enabled": false,
-      "projects": ".vercel",
+      "projects": [".vercel", "vercel.json"],
       "oauth": {
         "scope": "openid offline_access"
       },
-      "description": "Vercel: search Vercel docs; inspect teams, projects, deployments, and build and runtime logs; query Web Analytics; deploy."
+      "description": "Vercel: search Vercel docs; inspect teams, projects, deployments, and build and runtime logs; query Web Analytics; deploy.",
+      "repos": [
+        "pi-plugins"
+      ]
     },
     "telebrowser": {
       "hosts": ["nuc"],
@@ -132,6 +226,39 @@
         "--no-performance-crux"
       ],
       "description": "A temporary, isolated Chrome on this Mac (its own throwaway profile, signed in to nothing; never the user's or a project's Chrome) for DevTools work: performance traces, Lighthouse, console and network of dev servers and public pages. Load the chrome-live skill first; for signed-in or project pages use agent-shoulder (shoulder skill). Macs only."
+    },
+    "ynab": {
+      "type": "http",
+      "url": "https://ynab.mcp.spencerboucher.com/mcp",
+      "description": "YNAB budget: accounts, categories, transactions, scheduled transactions, payees and month budgets (read and write), plus the owner's budget guidance.",
+      "oauth": {
+        "clientId": "ynab-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        ".",
+        "boglefolio",
+        "finances",
+        "ynab-bot",
+        "ynab-mcp"
+      ]
+    },
+    "hardcover": {
+      "type": "http",
+      "url": "https://hardcover.mcp.spencerboucher.com/mcp",
+      "description": "Hardcover book tracking: search books, read and edit the library, reading statuses, lists and reviews.",
+      "oauth": {
+        "clientId": "hardcover-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        ".",
+        "hardcover-mcp",
+        "swipe-sort",
+        "tbr-sort"
+      ]
     }
   }
 }

@@ -102,8 +102,7 @@
       "read_url(claude.com)",
       "read_url(developer.mozilla.org)",
       "read_url(docs.astral.sh)",
-      "read_url(docs.python.org)",
-      "mcp(context7/*)"
+      "read_url(docs.python.org)"
     ],
     "ask": [
       "command(sudo)",

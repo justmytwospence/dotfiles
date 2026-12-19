@@ -446,7 +446,7 @@ MCP_SOURCE = "dot_config/mcp/mcp.managed.json"
 # Shared servers that were removed from mcp.managed.json: the merges delete them from the
 # live Claude Code and Codex files (pi's and opencode's files are rendered whole). Dropping
 # a name from mcp.managed.json alone would leave it behind as unmanaged state.
-RETIRED_MCP = ("chrome-devtools", "obsidian")  # obsidian: 2026-12-04
+RETIRED_MCP = ("chrome-devtools", "obsidian", "context7")  # obsidian: 2026-12-04; context7: 2026-12-19
 
 
 def current_host():
@@ -469,6 +469,7 @@ def for_host(servers, host):
         if hosts is not None and host not in hosts:
             server["enabled"] = False
             server.pop("projects", None)
+            server.pop("repos", None)
         out[name] = server
     return out
 
@@ -479,32 +480,89 @@ def mcp_servers(skip=(), host=None):
     return {name: server for name, server in servers.items() if name not in skip}
 
 
-# Project servers: a shared server with "enabled": false and "projects": "<marker>" is off at
-# user level everywhere and switched on, per harness, in each repository under PROJECTS that
-# contains <marker> ("vercel": ".vercel", the directory `vercel link` writes).
+# Project servers: a shared server with "enabled": false plus "projects" (a marker, or a list of
+# markers) and/or "repos" (directory names under PROJECTS; "." is PROJECTS itself) is off at user
+# level everywhere and switched on, per harness, in each matching repository under PROJECTS, in
+# its existing .worktrees/* checkouts and (through an untracked .worktreeinclude) in new ones.
+# A checkout that stops matching has the override removed again.
 PROJECTS = os.path.join(HOME, "Projects")
+HUB = "."
+# What each harness reads from a checkout; PiFi copies these into new worktrees.
+PROJECT_FILES = (".pi/mcp.json", ".codex/config.toml", ".opencode/opencode.jsonc", ".agents/mcp_config.json")
+
+
+def _markers(server):
+    marker = server.get("projects")
+    if not marker:
+        return []
+    return [marker] if isinstance(marker, str) else list(marker)
+
+
+def _scoped(server):
+    return bool(_markers(server) or server.get("repos"))
+
+
+def _main_repos():
+    """Realpaths of the git repositories directly under PROJECTS."""
+    out = []
+    if os.path.isdir(PROJECTS):
+        for entry in sorted(os.listdir(PROJECTS)):
+            repo = os.path.join(PROJECTS, entry)
+            if os.path.isdir(os.path.join(repo, ".git")):
+                out.append(os.path.realpath(repo))
+    return out
 
 
 def project_servers():
-    """{name: [repo, ...]} for every server scoped to marker repositories."""
+    """{name: [checkout, ...]} for every scoped server: matching repositories under PROJECTS
+    (a marker exists in them, or their name is in `repos`), then PROJECTS itself when `repos`
+    lists "."."""
     out = {}
     for name, server in mcp_servers().items():
-        marker = server.get("projects")
-        if not marker:
+        if not _scoped(server):
             continue
-        repos = []
-        if os.path.isdir(PROJECTS):
-            for entry in sorted(os.listdir(PROJECTS)):
-                repo = os.path.join(PROJECTS, entry)
-                if os.path.isdir(os.path.join(repo, ".git")) and os.path.exists(os.path.join(repo, marker)):
-                    repos.append(os.path.realpath(repo))
+        repos = [r for r in _main_repos()
+                 if os.path.basename(r) in (server.get("repos") or [])
+                 or any(os.path.exists(os.path.join(r, m)) for m in _markers(server))]
+        if HUB in (server.get("repos") or []) and os.path.isdir(PROJECTS):
+            repos.append(os.path.realpath(PROJECTS))
         out[name] = repos
     return out
 
 
+def _worktrees(repo):
+    """Realpaths of the linked worktrees in <repo>/.worktrees (their .git is a file)."""
+    base = os.path.join(repo, ".worktrees")
+    if not os.path.isdir(base):
+        return []
+    return [os.path.realpath(os.path.join(base, e)) for e in sorted(os.listdir(base))
+            if os.path.isfile(os.path.join(base, e, ".git"))]
+
+
+def _all_checkouts():
+    out = []
+    for repo in _main_repos():
+        out.append(repo)
+        out.extend(_worktrees(repo))
+    if os.path.isdir(PROJECTS):
+        out.append(os.path.realpath(PROJECTS))
+    return out
+
+
+def _label(checkout):
+    real = os.path.realpath(PROJECTS)
+    if checkout == real:
+        return "Projects"
+    rel = os.path.relpath(checkout, real).split(os.sep)
+    return rel[0] if len(rel) == 1 else "%s/%s" % (rel[0], rel[-1])
+
+
 def _exclude(repo, rel):
-    """Keep a generated file out of the repo's git status without touching its .gitignore."""
+    """Keep a generated file out of the repo's git status without touching its .gitignore.
+    Only a main checkout has .git/info; worktrees share it and the hub has no git."""
     import subprocess
+    if not os.path.isdir(os.path.join(repo, ".git")):
+        return
     tracked = subprocess.run(["git", "-C", repo, "ls-files", "--error-unmatch", rel], capture_output=True).returncode == 0
     ignored = subprocess.run(["git", "-C", repo, "check-ignore", "-q", rel], capture_output=True).returncode == 0
     if tracked or ignored:
@@ -525,53 +583,162 @@ def _write_if_changed(path, text):
     return True
 
 
+def _read_json(path, jsonc=False):
+    """The parsed file, {} when missing, None when unparsable."""
+    if not os.path.exists(path):
+        return {}
+    try:
+        text = open(path).read()
+        if jsonc:
+            text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
+        data = json.loads(text)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _enable_in(checkout, name, server):
+    """Switch `name` on in one checkout for pi (.pi/mcp.json), Codex (.codex/config.toml),
+    opencode (.opencode/opencode.jsonc) and Antigravity (.agents/mcp_config.json): pi, Codex and
+    opencode override just `enabled` over the user-level entry, while Antigravity gets the full
+    server entry (its global file omits project servers to avoid name collisions). Returns the
+    files that changed."""
+    changed = []
+    rel = ".pi/mcp.json"
+    path = os.path.join(checkout, rel)
+    data = json.load(open(path)) if os.path.exists(path) else {}
+    data.setdefault("mcpServers", {}).setdefault(name, {})["enabled"] = True
+    if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
+        changed.append(rel)
+    # Codex: project config layers merge table by table.
+    rel = ".codex/config.toml"
+    path = os.path.join(checkout, rel)
+    text = open(path).read() if os.path.exists(path) else ""
+    if _write_if_changed(path, _set_toml_key(text, "mcp_servers.%s" % name, "enabled", "true")):
+        changed.append(rel)
+    # opencode: .opencode/ config merges over the global one, key by key.
+    rel = ".opencode/opencode.jsonc"
+    path = os.path.join(checkout, rel)
+    data = json.loads(re.sub(r"^\s*//.*$", "", open(path).read(), flags=re.M)) if os.path.exists(path) else {}
+    data.setdefault("mcp", {}).setdefault(name, {})["enabled"] = True
+    if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
+        changed.append(rel)
+    rel = ".agents/mcp_config.json"
+    path = os.path.join(checkout, rel)
+    data = json.load(open(path)) if os.path.exists(path) else {}
+    have = (data.get("mcpServers") or {}).get(name)
+    if have is None or _agy_spec(have) != _agy_spec(server):
+        data.setdefault("mcpServers", {})[name] = _agy_entry(server)
+        if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
+            changed.append(rel)
+    return changed
+
+
+def _drop_toml_table(text, table):
+    """Remove [table] when it holds nothing but `enabled = true` (what _enable_in wrote)."""
+    blocks, current = [], (None, [])
+    for line in text.splitlines():
+        match = _HEADER.match(line)
+        if match and not line.lstrip().startswith("#"):
+            blocks.append(current)
+            current = (match.group(1).strip(), [line])
+        else:
+            current[1].append(line)
+    blocks.append(current)
+    out = []
+    for name, body in blocks:
+        if name == table:
+            lines = [l.strip() for l in body[1:] if l.strip() and not l.strip().startswith("#")]
+            if lines == ["enabled = true"]:
+                continue
+        out.extend(body)
+    if len(out) == len(text.splitlines()):
+        return text
+    result = "\n".join(out).strip("\n")
+    return result + "\n" if result else ""
+
+
+def _disable_in(checkout, name, server):
+    """Undo _enable_in for the entries it wrote (and only those). Returns the files changed."""
+    changed = []
+    rel = ".pi/mcp.json"
+    path = os.path.join(checkout, rel)
+    data = _read_json(path)
+    if data and (data.get("mcpServers") or {}).get(name) == {"enabled": True}:
+        del data["mcpServers"][name]
+        if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
+            changed.append(rel)
+    rel = ".codex/config.toml"
+    path = os.path.join(checkout, rel)
+    if os.path.exists(path):
+        text = open(path).read()
+        if _write_if_changed(path, _drop_toml_table(text, "mcp_servers.%s" % name)):
+            changed.append(rel)
+    rel = ".opencode/opencode.jsonc"
+    path = os.path.join(checkout, rel)
+    data = _read_json(path, jsonc=True)
+    if data and (data.get("mcp") or {}).get(name) == {"enabled": True}:
+        del data["mcp"][name]
+        if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
+            changed.append(rel)
+    rel = ".agents/mcp_config.json"
+    path = os.path.join(checkout, rel)
+    data = _read_json(path)
+    have = (data or {}).get("mcpServers", {}).get(name)
+    if have is not None and _agy_spec(have) == _agy_spec(server):
+        del data["mcpServers"][name]
+        if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
+            changed.append(rel)
+    return changed
+
+
+def _worktreeinclude(repo):
+    """PiFi copies the git-ignored files that a repo's .worktreeinclude names into each new
+    worktree: list the harness project files there, unless the repo tracks its own list."""
+    import subprocess
+    if not os.path.isdir(os.path.join(repo, ".git")):
+        return False
+    rel = ".worktreeinclude"
+    if subprocess.run(["git", "-C", repo, "ls-files", "--error-unmatch", rel], capture_output=True).returncode == 0:
+        return False
+    path = os.path.join(repo, rel)
+    text = open(path).read() if os.path.exists(path) else ""
+    have = set(text.splitlines())
+    missing = ["/" + f for f in PROJECT_FILES if "/" + f not in have]
+    if not missing:
+        return False
+    if text and not text.endswith("\n"):
+        text += "\n"
+    _write_if_changed(path, text + "\n".join(missing) + "\n")
+    _exclude(repo, rel)
+    return True
+
+
 def enable_project_servers():
-    """Switch each project server on in its repositories for pi (.pi/mcp.json), Codex
-    (.codex/config.toml), opencode (.opencode/opencode.jsonc) and Antigravity
-    (.agents/mcp_config.json): pi/Codex/opencode override just `enabled` over the user-level
-    entry, while Antigravity gets the full server entry (global mcp_config.json omits project
-    servers to avoid name collisions). Claude Code gets the full server at local scope from
+    """Switch each scoped server on in its checkouts (matching repositories, their existing
+    .worktrees/* checkouts and the hub) and off again in every other checkout that still has
+    the override we wrote. Claude Code gets the full server at local scope from
     modify_private_dot_claude.json instead. Generated files that git would otherwise show go
     into the repo's .git/info/exclude. Prints what changed."""
     all_servers = mcp_servers()
     for name, repos in project_servers().items():
         server = all_servers[name]
+        targets = set()
         for repo in repos:
-            changed = []
-            # pi: project entries without command/url override enabled only.
-            rel = ".pi/mcp.json"
-            path = os.path.join(repo, rel)
-            data = json.load(open(path)) if os.path.exists(path) else {}
-            data.setdefault("mcpServers", {}).setdefault(name, {})["enabled"] = True
-            if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-                changed.append(rel)
-            # Codex: project config layers merge table by table.
-            rel = ".codex/config.toml"
-            path = os.path.join(repo, rel)
-            text = open(path).read() if os.path.exists(path) else ""
-            new = _set_toml_key(text, "mcp_servers.%s" % name, "enabled", "true")
-            if _write_if_changed(path, new):
-                changed.append(rel)
-            # opencode: .opencode/ config merges over the global one, key by key.
-            rel = ".opencode/opencode.jsonc"
-            path = os.path.join(repo, rel)
-            data = json.loads(re.sub(r"^\s*//.*$", "", open(path).read(), flags=re.M)) if os.path.exists(path) else {}
-            data.setdefault("mcp", {}).setdefault(name, {})["enabled"] = True
-            if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-                changed.append(rel)
-            # Antigravity: workspace .agents/mcp_config.json carries the full server entry.
-            rel = ".agents/mcp_config.json"
-            path = os.path.join(repo, rel)
-            data = json.load(open(path)) if os.path.exists(path) else {}
-            have = (data.get("mcpServers") or {}).get(name)
-            if have is None or _agy_spec(have) != _agy_spec(server):
-                data.setdefault("mcpServers", {})[name] = _agy_entry(server)
-                if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-                    changed.append(rel)
-            for rel in changed:
-                _exclude(repo, rel)
+            for checkout in [repo] + _worktrees(repo):
+                targets.add(checkout)
+                changed = _enable_in(checkout, name, server)
+                for rel in changed:
+                    _exclude(repo, rel)
+                if changed:
+                    print("%s: %s on in %s" % (_label(checkout), name, ", ".join(changed)))
+            _worktreeinclude(repo)
+        for checkout in _all_checkouts():
+            if checkout in targets:
+                continue
+            changed = _disable_in(checkout, name, server)
             if changed:
-                print("%s: %s on in %s" % (os.path.basename(repo), name, ", ".join(changed)))
+                print("%s: %s off in %s" % (_label(checkout), name, ", ".join(changed)))
 
 
 # Fixed OAuth callback ports for pre-registered clients (mcp.json oauth.clientId): Claude Code
@@ -653,7 +820,8 @@ def merge_claude_mcp(live, servers, projects=None):
     """~/.claude.json: each shared server set at user scope; an entry that already says the
     same thing is left exactly as Claude wrote it. Claude's own servers are untouched. A server
     with "enabled": false is removed from user scope instead, and `projects` ({name: [repo]})
-    puts it at local scope in each of its repositories."""
+    puts it at local scope in each of its repositories and takes it out of any other repository
+    whose local entry is that same server."""
     current = {k: v for k, v in live.get("mcpServers", {}).items() if k not in RETIRED_MCP or k in servers}
     for name, server in servers.items():
         if server.get("enabled") is False:
@@ -671,6 +839,13 @@ def merge_claude_mcp(live, servers, projects=None):
                 continue
             entry = dict(entry, mcpServers=dict(entry.get("mcpServers") or {}, **{name: _claude_entry(servers[name])}))
             merged = dict(merged, projects=dict(merged.get("projects") or {}, **{repo: entry}))
+    for name, repos in (projects or {}).items():
+        for repo, entry in list((merged.get("projects") or {}).items()):
+            have = (entry.get("mcpServers") or {}).get(name)
+            if repo in repos or have is None or _spec(have) != _spec(servers[name]):
+                continue
+            entry = dict(entry, mcpServers={k: v for k, v in entry["mcpServers"].items() if k != name})
+            merged = dict(merged, projects=dict(merged["projects"], **{repo: entry}))
     return merged
 
 
