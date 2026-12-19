@@ -53,7 +53,10 @@ reaches all five.
   untracked `.worktreeinclude` in the main checkout (PiFi copies the git-ignored files it
   names; a tracked one is left alone); for a worktree made any other way, run
   `bin/converge project-mcp`. A checkout that stops matching (a repo dropped from `repos`)
-  has the override we wrote removed again, and only that. Signing in
+  has the override we wrote removed again, and only that. Prefer declaring a repo's
+  servers here over its own `.mcp.json`/`.pi/mcp.json`, which reach only one harness each:
+  the homelab's own servers (komodo, grafana, n8n, ...) and ifs-journal's neon live here,
+  scoped with `repos`. Signing in
   stays interactive: `/mcp` in Claude Code, pi and `agy`, `codex mcp login <name>`,
   `opencode mcp auth <name>`. Antigravity's OAuth callback URI is
   `https://antigravity.google/oauth-callback`, so pre-registered Authelia clients

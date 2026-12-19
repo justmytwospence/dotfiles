@@ -580,6 +580,12 @@ class AgyConfig(unittest.TestCase):
             self.assertEqual(json.loads((b / ".opencode/opencode.jsonc").read_text()), {"mcp": {"other": {"enabled": True}}})
             self.assertEqual(json.loads((b / ".agents/mcp_config.json").read_text()), {"mcpServers": {"other": {"serverUrl": "u"}}})
 
+    def test_claude_purges_retired_servers_from_project_scope(self):
+        live = {"projects": {"/r": {"mcpServers": {"obsidian": {"url": "o"}, "mine": {"url": "m"}}}}}
+        out = a.merge_claude_mcp(live, {})
+        self.assertEqual(out["projects"]["/r"]["mcpServers"], {"mine": {"url": "m"}})
+        self.assertEqual(a.merge_claude_mcp(out, {}), out)
+
     def test_repo_defined_server_is_not_edited(self):
         servers = {"s": {"url": "https://x", "enabled": False, "repos": ["a"]}}
         with tempfile.TemporaryDirectory() as tmp:

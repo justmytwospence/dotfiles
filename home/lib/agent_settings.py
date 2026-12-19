@@ -834,6 +834,12 @@ def merge_claude_mcp(live, servers, projects=None):
             continue
         current[name] = _claude_entry(server)
     merged = live if current == live.get("mcpServers", {}) else dict(live, mcpServers=current)
+    # Retired servers leave Claude's project scopes too, not just user scope.
+    for repo, entry in (live.get("projects") or {}).items():
+        stale = [k for k in (entry or {}).get("mcpServers") or {} if k in RETIRED_MCP and k not in servers]
+        if stale:
+            kept = {k: v for k, v in entry["mcpServers"].items() if k not in stale}
+            merged = dict(merged, projects=dict(merged.get("projects") or {}, **{repo: dict(entry, mcpServers=kept)}))
     for name, repos in (projects or {}).items():
         for repo in repos:
             entry = (merged.get("projects") or {}).get(repo) or json.loads(json.dumps(_CLAUDE_PROJECT))

@@ -240,6 +240,7 @@
         ".",
         "boglefolio",
         "finances",
+        "homelab",
         "ynab-bot",
         "ynab-mcp"
       ]
@@ -258,6 +259,188 @@
         "hardcover-mcp",
         "swipe-sort",
         "tbr-sort"
+      ]
+    },
+    "minuspod": {
+      "type": "http",
+      "url": "https://minuspod.mcp.spencerboucher.com/mcp",
+      "description": "MinusPod feeds, episodes, queue, errors and spend; narrow safe feed writes and explicitly paid single-episode process/retry, no bulk or model/security changes",
+      "oauth": {
+        "clientId": "minuspod-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab",
+        "minuspod-mcp"
+      ]
+    },
+    "komodo": {
+      "type": "http",
+      "url": "https://komodo.mcp.spencerboucher.com/mcp",
+      "description": "Read-only Komodo view of this homelab host: containers, compose projects, logs, images, networks, volumes, host stats and alerts",
+      "oauth": {
+        "clientId": "komodo-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab"
+      ]
+    },
+    "n8n": {
+      "type": "http",
+      "url": "https://n8n.mcp.spencerboucher.com/mcp",
+      "description": "n8n workflow automation on this homelab: search nodes, read, validate and edit workflows",
+      "oauth": {
+        "clientId": "n8n-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab"
+      ]
+    },
+    "grafana": {
+      "type": "http",
+      "url": "https://grafana.mcp.spencerboucher.com/mcp",
+      "description": "Read-only Grafana on this homelab: dashboards, Prometheus/Loki queries, alerts",
+      "oauth": {
+        "clientId": "grafana-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab"
+      ]
+    },
+    "b2": {
+      "type": "http",
+      "url": "https://b2.mcp.spencerboucher.com/mcp",
+      "description": "Backblaze B2 backup bucket of this homelab, read-only: list and inspect backup files",
+      "oauth": {
+        "clientId": "b2-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab"
+      ]
+    },
+    "todoist": {
+      "type": "http",
+      "url": "https://todoist.mcp.spencerboucher.com/mcp",
+      "description": "Todoist tasks and projects (the user's todo app): read, add, update, complete",
+      "oauth": {
+        "clientId": "todoist-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab"
+      ]
+    },
+    "opengym": {
+      "type": "http",
+      "url": "https://opengym.mcp.spencerboucher.com/mcp",
+      "description": "openGym workout tracker: routines, workouts, body weight, estimated 1RMs, muscle balance; log_workout writes a described session",
+      "oauth": {
+        "clientId": "opengym-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab"
+      ]
+    },
+    "reminders": {
+      "type": "http",
+      "url": "https://reminders.mcp.spencerboucher.com/mcp",
+      "description": "Apple Reminders (iCloud) lists and reminders: read, add, update, complete; no delete",
+      "oauth": {
+        "clientId": "reminders-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab"
+      ]
+    },
+    "uptime": {
+      "type": "http",
+      "url": "https://uptime.mcp.spencerboucher.com/mcp",
+      "description": "Uptime Kuma on this homelab: endpoint and pipeline monitors, heartbeats, maintenance windows",
+      "oauth": {
+        "clientId": "uptime-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab"
+      ]
+    },
+    "shipshape": {
+      "type": "http",
+      "url": "https://shipshape.mcp.spencerboucher.com/mcp",
+      "description": "Shipshape, the homelab's image-update bot: pending updates, review verdicts, services, activity; scan, merge, deploy, roll back (each checked like the dashboard button)",
+      "oauth": {
+        "clientId": "shipshape-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab",
+        "shipshape"
+      ]
+    },
+    "marimohub": {
+      "type": "http",
+      "url": "https://marimo.spencerboucher.com/mcp",
+      "timeout": 600,
+      "description": "MarimoHub notebooks on this homelab: discover projects/notebooks, start edit sessions, run code in a live kernel (pair via hermes/skills/marimo-pair)",
+      "oauth": {
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab",
+        "pacing"
+      ]
+    },
+    "paperwork": {
+      "type": "http",
+      "url": "https://paperwork.mcp.spencerboucher.com/mcp",
+      "description": "Spencer's private paperwork in Paperless (contracts, leases, invoices, tax forms, vehicle documents): semantic and keyword search, read, file, notes. Separate from the academic library.",
+      "oauth": {
+        "clientId": "paperwork-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab",
+        "paperless-mcp"
+      ]
+    },
+    "portainer": {
+      "type": "http",
+      "url": "https://portainer.mcp.spencerboucher.com/mcp",
+      "description": "Read-only Portainer on this homelab: environments, containers, stacks, images, logs through Portainer's API",
+      "oauth": {
+        "clientId": "portainer-mcp",
+        "callbackPort": 8765
+      },
+      "enabled": false,
+      "repos": [
+        "homelab"
+      ]
+    },
+    "neon": {
+      "type": "http",
+      "url": "https://mcp.neon.tech/mcp",
+      "description": "Neon serverless Postgres: projects, branches, schemas, SQL queries and migrations.",
+      "enabled": false,
+      "repos": [
+        "ifs-journal"
       ]
     }
   }
