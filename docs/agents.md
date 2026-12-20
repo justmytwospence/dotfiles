@@ -9,8 +9,10 @@ reaches all five.
   opencode and Antigravity CLI read with no configuration. Claude Code reads only
   `~/.claude/skills`, which is a symlink to it (`home/private_dot_claude/symlink_skills`);
   Antigravity App and IDE also get it through `home/private_dot_gemini/config/skills.json.tmpl`.
-  Personal skills are authored in `home/dot_agents/skills/<name>/` and written there by
-  chezmoi; third-party ones are commit-pinned archives with checksums in
+  Personal skills every project needs are authored in `home/dot_agents/skills/<name>/` and
+  written there by chezmoi; personal skills only some projects need live in
+  `justmytwospence/agent-skills` and are installed into those projects with `npx skills add`
+  and committed there, like third-party project skills; third-party ones are commit-pinned archives with checksums in
   `home/.chezmoiexternal.toml.tmpl`. Update their URL and checksum, review the scoped
   diff, then apply the skill target. There is no separate global skill installer. A reusable chezmoi skill is installed locally
   at `.agents/skills/chezmoi`, with a Claude Code bridge at

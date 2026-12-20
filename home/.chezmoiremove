@@ -42,3 +42,5 @@
 .ssh/config.d/00-shoulder-nuc
 # 2026-12-18: PiFi enrolment shim retired; Pi started with `pi` (pifi run) loads PiFi's extension itself.
 .pi/agent/extensions/pifi.js
+# 2026-12-20: ios-release moved to justmytwospence/agent-skills (per project).
+.agents/skills/ios-release
