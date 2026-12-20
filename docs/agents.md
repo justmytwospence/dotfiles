@@ -56,7 +56,16 @@ reaches all five.
   has the override we wrote removed again, and only that. Prefer declaring a repo's
   servers here over its own `.mcp.json`/`.pi/mcp.json`, which reach only one harness each:
   the homelab's own servers (komodo, grafana, n8n, ...) and ifs-journal's neon live here,
-  scoped with `repos`. Signing in
+  scoped with `repos`. A scoped server never also has `hosts`: its overrides can sit in a
+  repo's tracked files, the same on every machine (mobile is therefore scoped on every host
+  and simply finds no device where neither Xcode nor adb is installed). Servers a repo
+  defines for one harness only are mirrored to the other on every apply: `.mcp.json`
+  entries and Claude Code local-scope ones you add (`claude mcp add -s local`) go into the
+  checkout's untracked `.pi/mcp.json`, tagged `"mirroredFrom": "claude"` and removed with
+  their source; servers only a repo's `.pi/mcp.json` defines go to Claude Code's local
+  scope. A tracked `.pi/mcp.json` is never written: commit the repo's servers there
+  yourself. A new local-scope server reaches pi on the next run of the step (`bin/converge
+  project-mcp`). Signing in
   stays interactive: `/mcp` in Claude Code, pi and `agy`, `codex mcp login <name>`,
   `opencode mcp auth <name>`. Antigravity's OAuth callback URI is
   `https://antigravity.google/oauth-callback`, so pre-registered Authelia clients

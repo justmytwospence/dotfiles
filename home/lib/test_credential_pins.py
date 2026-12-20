@@ -65,11 +65,12 @@ class McpPins(unittest.TestCase):
                     self.assertFalse(flag.startswith(("--autoConnect", "--auto-connect", "--experimentalIncludeAllPages",
                                                       "--browserUrl", "--browser-url", "--wsEndpoint", "--userDataDir")), flag)
                 self.assertFalse(mobile["enabled"])
+                # Scoped on every host: overrides can sit in tracked repo files (mcp.managed.json).
+                self.assertEqual(mobile["projects"], ".agents/skills/mobile-testing")
+                self.assertIn("firsttracks", mobile["repos"])
                 if host.startswith("mac-"):
-                    self.assertEqual(mobile["projects"], ".agents/skills/mobile-testing")
                     self.assertNotIn("enabled", chrome)
                 else:
-                    self.assertNotIn("projects", mobile)
                     self.assertFalse(chrome["enabled"])
 
 

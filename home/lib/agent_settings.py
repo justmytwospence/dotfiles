@@ -744,6 +744,122 @@ def enable_project_servers():
                 print("%s: %s off in %s" % (_label(checkout), name, ", ".join(changed)))
 
 
+# Repo-owned servers: a repository (or Claude Code's local scope for it) may define servers for
+# one harness only: .mcp.json reaches Claude Code, .pi/mcp.json pi. mirror_project_servers()
+# copies Claude Code's into .pi/mcp.json (tagged MIRROR_TAG, so they are updated and removed
+# with their source) and pi_servers_for_claude() feeds pi's into Claude Code's local scope, so
+# the two harnesses see the same servers in every checkout. A tracked .pi/mcp.json is the
+# repo's to change: it is never written here.
+MIRROR_TAG = "mirroredFrom"
+_PI_KEYS = ("command", "args", "env", "cwd", "url", "headers")
+
+
+def _defines(entry):
+    return isinstance(entry, dict) and bool(entry.get("url") or entry.get("command"))
+
+
+def _pi_from_claude(entry):
+    out = {k: entry[k] for k in _PI_KEYS if entry.get(k) not in (None, {}, [])}
+    oauth = {k: v for k, v in (entry.get("oauth") or {}).items() if k in ("clientId", "callbackPort")}
+    if oauth:
+        out["oauth"] = oauth
+    out[MIRROR_TAG] = "claude"
+    return out
+
+
+def _claude_from_pi(entry):
+    """Claude Code's form of a pi server, or None when it has no equivalent (a provider `auth`,
+    or a cwd other than the project root, which Claude Code cannot set)."""
+    if entry.get("auth") or entry.get("cwd") not in (None, ".", "./"):
+        return None
+    if entry.get("url"):
+        out = {"type": "http", "url": entry["url"]}
+        if entry.get("headers"):
+            out["headers"] = dict(entry["headers"])
+        oauth = entry.get("oauth") or {}
+        if oauth.get("clientId"):
+            port = oauth.get("callbackPort")
+            # Our Authelia clients: pi listens on 127.0.0.1:8765, Claude Code on localhost:8766.
+            out["oauth"] = {"clientId": oauth["clientId"],
+                            "callbackPort": CALLBACK_PORT["claude"] if port in (None, 8765) else port}
+        return out
+    out = {"type": "stdio", "command": entry["command"], "args": list(entry.get("args") or [])}
+    if entry.get("env"):
+        out["env"] = dict(entry["env"])
+    return out
+
+
+def _tracked(repo, rel):
+    import subprocess
+    return subprocess.run(["git", "-C", repo, "ls-files", "--error-unmatch", rel],
+                          capture_output=True).returncode == 0
+
+
+def _claude_live():
+    path = os.path.join(HOME, ".claude.json")
+    return _read_json(path) or {}
+
+
+def pi_servers_for_claude():
+    """{repo: {name: Claude entry}}: the servers each main checkout's .pi/mcp.json defines itself
+    (not mirrored there from Claude Code) that its .mcp.json does not, minus the shared set's
+    names (those reach Claude Code from mcp.managed.json)."""
+    managed = set(mcp_servers())
+    out = {}
+    for repo in _main_repos():
+        pi = (_read_json(os.path.join(repo, ".pi/mcp.json")) or {}).get("mcpServers") or {}
+        cc = (_read_json(os.path.join(repo, ".mcp.json")) or {}).get("mcpServers") or {}
+        want = {}
+        for name, entry in pi.items():
+            if not _defines(entry) or entry.get(MIRROR_TAG) or name in cc or name in managed:
+                continue
+            converted = _claude_from_pi(entry)
+            if converted:
+                want[name] = converted
+        if want:
+            out[repo] = want
+    return out
+
+
+def mirror_project_servers(claude=None):
+    """Copy the servers Claude Code sees in each checkout and pi does not (its .mcp.json, and
+    its local scope in ~/.claude.json minus shared and pi-mirrored ones) into the checkout's
+    .pi/mcp.json, and drop mirrored copies whose source is gone. Prints what changed."""
+    claude = _claude_live() if claude is None else claude
+    managed = set(mcp_servers())
+    from_pi = pi_servers_for_claude()
+    for repo in _main_repos():
+        for checkout in [repo] + _worktrees(repo):
+            rel = ".pi/mcp.json"
+            if _tracked(checkout, rel):
+                continue
+            path = os.path.join(checkout, rel)
+            data = _read_json(path)
+            if data is None:
+                continue
+            have = data.get("mcpServers") or {}
+            source = dict(((claude.get("projects") or {}).get(checkout) or {}).get("mcpServers") or {})
+            for name in list(source):
+                if name in managed or name in from_pi.get(checkout, {}):
+                    source.pop(name)
+            source.update((_read_json(os.path.join(checkout, ".mcp.json")) or {}).get("mcpServers") or {})
+            want = {n: _pi_from_claude(e) for n, e in source.items()
+                    if _defines(e) and (n not in have or (have[n] or {}).get(MIRROR_TAG))}
+            servers = {n: e for n, e in have.items() if not (e or {}).get(MIRROR_TAG) or n in want}
+            servers.update(want)
+            if servers == have:
+                continue
+            data["mcpServers"] = servers
+            if not servers and set(data) == {"mcpServers"} and not os.path.exists(path):
+                continue
+            if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
+                _exclude(repo, rel)
+                added = sorted(set(servers) - set(have))
+                gone = sorted(set(have) - set(servers))
+                print("%s: pi mirrors %s" % (_label(checkout), ", ".join(
+                    ["+" + n for n in added] + ["-" + n for n in gone]) or "updated"))
+
+
 # Fixed OAuth callback ports for pre-registered clients (mcp.json oauth.clientId): Claude Code
 # redirects to `localhost`, which Authelia matches exactly; Codex listens on 127.0.0.1.
 CALLBACK_PORT = {"claude": 8766, "codex": 8767}
@@ -819,7 +935,7 @@ _CLAUDE_PROJECT = {"allowedTools": [], "mcpContextUris": [], "mcpServers": {}, "
                    "disabledMcpjsonServers": [], "hasTrustDialogAccepted": False}
 
 
-def merge_claude_mcp(live, servers, projects=None):
+def merge_claude_mcp(live, servers, projects=None, mirrored=None):
     """~/.claude.json: each shared server set at user scope; an entry that already says the
     same thing is left exactly as Claude wrote it. Claude's own servers are untouched. A server
     with "enabled": false is removed from user scope instead, and `projects` ({name: [repo]})
@@ -855,6 +971,15 @@ def merge_claude_mcp(live, servers, projects=None):
                 continue
             entry = dict(entry, mcpServers={k: v for k, v in entry["mcpServers"].items() if k != name})
             merged = dict(merged, projects=dict(merged["projects"], **{repo: entry}))
+    # `mirrored` ({repo: {name: entry}}, pi_servers_for_claude): servers a repo defines for pi only.
+    for repo, want in (mirrored or {}).items():
+        for name, server in want.items():
+            entry = (merged.get("projects") or {}).get(repo) or json.loads(json.dumps(_CLAUDE_PROJECT))
+            have = (entry.get("mcpServers") or {}).get(name)
+            if have is not None and _spec(have) == _spec(server) and have.get("headers") == server.get("headers"):
+                continue
+            entry = dict(entry, mcpServers=dict(entry.get("mcpServers") or {}, **{name: server}))
+            merged = dict(merged, projects=dict(merged.get("projects") or {}, **{repo: entry}))
     return merged
 
 

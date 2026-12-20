@@ -1,6 +1,8 @@
 """Tests for the Pi settings merge and managed configuration.
 Fixtures only: no live settings or checkouts are modified."""
 import copy
+import io
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -579,6 +581,100 @@ class AgyConfig(unittest.TestCase):
             self.assertEqual((b / ".codex/config.toml").read_text(), "[mcp_servers.other]\nurl = \"u\"\n")
             self.assertEqual(json.loads((b / ".opencode/opencode.jsonc").read_text()), {"mcp": {"other": {"enabled": True}}})
             self.assertEqual(json.loads((b / ".agents/mcp_config.json").read_text()), {"mcpServers": {"other": {"serverUrl": "u"}}})
+
+    def test_scoped_servers_are_never_host_limited(self):
+        servers = json.loads((ROOT / "dot_config/mcp/mcp.managed.json").read_text())["mcpServers"]
+        for name, server in servers.items():
+            if server.get("projects") or server.get("repos"):
+                self.assertNotIn("hosts", server, name)
+
+    def test_pi_and_claude_conversions(self):
+        self.assertEqual(a._pi_from_claude({"type": "stdio", "command": "npx", "args": ["x"], "env": {}}),
+                         {"command": "npx", "args": ["x"], a.MIRROR_TAG: "claude"})
+        self.assertEqual(a._pi_from_claude({"type": "http", "url": "u", "headers": {"h": "${T}"},
+                                            "oauth": {"clientId": "c", "callbackPort": 8766}}),
+                         {"url": "u", "headers": {"h": "${T}"}, "oauth": {"clientId": "c", "callbackPort": 8766},
+                          a.MIRROR_TAG: "claude"})
+        self.assertEqual(a._claude_from_pi({"url": "u", "oauth": {"clientId": "c", "callbackPort": 8765},
+                                            "exposure": "codemode", "description": "d"}),
+                         {"type": "http", "url": "u", "oauth": {"clientId": "c", "callbackPort": 8766}})
+        self.assertEqual(a._claude_from_pi({"url": "u", "oauth": {"scope": "s"}}), {"type": "http", "url": "u"})
+        self.assertEqual(a._claude_from_pi({"command": "bash", "args": ["./x.sh"], "cwd": "."}),
+                         {"type": "stdio", "command": "bash", "args": ["./x.sh"]})
+        self.assertIsNone(a._claude_from_pi({"command": "x", "cwd": "sub"}))
+        self.assertIsNone(a._claude_from_pi({"url": "u", "auth": "anthropic"}))
+
+    def _mirror_tree(self, tmp):
+        projects = Path(tmp) / "Projects"
+        repo = projects / "r"
+        repo.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        return projects, repo
+
+    def test_mirror_claude_servers_into_pi_and_back_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            projects, repo = self._mirror_tree(tmp)
+            (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {
+                "duck": {"command": "uvx", "args": ["d"]}, "shared": {"url": "https://s"}}}))
+            (repo / ".pi").mkdir()
+            (repo / ".pi/mcp.json").write_text(json.dumps({"mcpServers": {
+                "shared": {"url": "https://mine"}, "vercel": {"enabled": True}}}))
+            claude = {"projects": {os.path.realpath(repo): {"mcpServers": {
+                "local": {"type": "stdio", "command": "npx", "args": ["l"]},
+                "vercel": {"type": "http", "url": "https://mcp.vercel.com"}}}}}
+            run = lambda: a.mirror_project_servers(claude)
+            with mock.patch.object(a, "PROJECTS", str(projects)), \
+                 mock.patch.object(a, "mcp_servers", return_value={"vercel": {"url": "https://mcp.vercel.com"}}), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                run()
+                pi = json.loads((repo / ".pi/mcp.json").read_text())["mcpServers"]
+                # pi's own definitions and managed overrides stay; Claude's others are mirrored.
+                self.assertEqual(pi["shared"], {"url": "https://mine"})
+                self.assertEqual(pi["vercel"], {"enabled": True})
+                self.assertEqual(pi["duck"], {"command": "uvx", "args": ["d"], a.MIRROR_TAG: "claude"})
+                self.assertEqual(pi["local"], {"command": "npx", "args": ["l"], a.MIRROR_TAG: "claude"})
+                self.assertIn("/.pi/mcp.json", (repo / ".git/info/exclude").read_text())
+                before = (repo / ".pi/mcp.json").read_text()
+                run()
+                self.assertEqual((repo / ".pi/mcp.json").read_text(), before)
+                # A source that goes away takes its mirror with it.
+                (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"shared": {"url": "https://s"}}}))
+                run()
+                pi = json.loads((repo / ".pi/mcp.json").read_text())["mcpServers"]
+                self.assertNotIn("duck", pi)
+                self.assertIn("local", pi)
+
+    def test_tracked_pi_file_is_not_mirrored_into(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            projects, repo = self._mirror_tree(tmp)
+            (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"duck": {"command": "uvx"}}}))
+            (repo / ".pi").mkdir()
+            own = json.dumps({"mcpServers": {}})
+            (repo / ".pi/mcp.json").write_text(own)
+            subprocess.run(["git", "-C", str(repo), "add", ".pi/mcp.json"], check=True)
+            with mock.patch.object(a, "PROJECTS", str(projects)), \
+                 mock.patch.object(a, "mcp_servers", return_value={}):
+                a.mirror_project_servers({})
+            self.assertEqual((repo / ".pi/mcp.json").read_text(), own)
+
+    def test_pi_only_servers_reach_claude_local_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            projects, repo = self._mirror_tree(tmp)
+            (repo / ".pi").mkdir()
+            (repo / ".pi/mcp.json").write_text(json.dumps({"mcpServers": {
+                "mail": {"url": "https://m", "exposure": "codemode"},
+                "ynab": {"url": "https://y"},
+                "copy": {"command": "x", a.MIRROR_TAG: "claude"},
+                "both": {"url": "https://b"}}}))
+            (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"both": {"url": "https://b"}}}))
+            with mock.patch.object(a, "PROJECTS", str(projects)), \
+                 mock.patch.object(a, "mcp_servers", return_value={"ynab": {"url": "https://y"}}):
+                want = a.pi_servers_for_claude()
+            real = os.path.realpath(repo)
+            self.assertEqual(want, {real: {"mail": {"type": "http", "url": "https://m"}}})
+            out = a.merge_claude_mcp({}, {}, None, want)
+            self.assertEqual(out["projects"][real]["mcpServers"], {"mail": {"type": "http", "url": "https://m"}})
+            self.assertEqual(a.merge_claude_mcp(copy.deepcopy(out), {}, None, want), out)
 
     def test_claude_purges_retired_servers_from_project_scope(self):
         live = {"projects": {"/r": {"mcpServers": {"obsidian": {"url": "o"}, "mine": {"url": "m"}}}}}

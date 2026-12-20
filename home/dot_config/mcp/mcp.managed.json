@@ -27,7 +27,9 @@
     ".codex/config.toml, .opencode/opencode.jsonc, kept out of git status).",
     "hosts: [<host>, ...] (chezmoi .host values) limits a server to those machines: on every other",
     "host it is written with enabled: false in every harness (Claude Code: removed), so a server",
-    "that needs something only one machine has (a local service, a command) stays off elsewhere."
+    "that needs something only one machine has (a local service, a command) stays off elsewhere.",
+    "Never combine hosts with projects/repos: scoped overrides can land in a repo's tracked files,",
+    "which are the same on every machine, so they would switch the server back on on other hosts."
   ],
   "mcpServers": {
     "paperless": {
@@ -201,15 +203,15 @@
       "description": "NUC fallback browser: a Chromium for this project on the NUC with its own persistent profile, for unattended work or downloads that must land on the NUC; prefer agent-shoulder (shoulder skill) when the user can share a tab from a Mac. Pages, DOM, console, network, downloads; browser_handoff when a human must sign in. Load the telebrowser skill first. NUC only."
     },
     "mobile": {
-      "hosts": ["mac-pro", "mac-air"],
       "enabled": false,
       "projects": ".agents/skills/mobile-testing",
+      "repos": ["firsttracks", "herdr-web-ui", "swipe-sort", "vertmill"],
       "command": "npx",
       "args": ["--prefix", "/tmp", "-y", "@mobilenext/mobile-mcp@1.0.21"],
       "env": {
         "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer"
       },
-      "description": "Drive iOS simulators and Android emulators (and real devices): screenshots, accessibility tree, taps, swipes, typing, open URL, install and launch apps, logs. On for repos with a mobile-testing skill; boot a simulator or emulator first."
+      "description": "Drive iOS simulators and Android emulators (and real devices): screenshots, accessibility tree, taps, swipes, typing, open URL, install and launch apps, logs. On in repos with a native mobile app (or a mobile-testing skill) on every machine; it only finds devices where Xcode or adb is installed. Boot a simulator or emulator first."
     },
     "chrome-live": {
       "hosts": ["mac-pro", "mac-air"],
