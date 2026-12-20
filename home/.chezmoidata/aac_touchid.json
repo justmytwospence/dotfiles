@@ -1,10 +1,10 @@
 {
   "_comment": "aac-touchid release pin (Macs): .chezmoiexternal.toml.tmpl installs it, the converge script's aac-touchid section reloads its LaunchAgent when the deployed binary or plist changes. Bump tag and both checksums together (SHA256SUMS on the release). pairSsh: per Mac, the ssh hosts whose aac it keeps paired; a host paired with several Macs asks the one in use (dot_local/bin/executable_aac). Each Mac always keeps its own aac paired, named after its host.",
   "aacTouchid": {
-    "tag": "v0.16.0",
+    "tag": "v0.17.0",
     "sha256": {
-      "arm64": "4a8c341181d4e36279a2a485507ab88f434bc15b1c0241c2fe1351d61f8d43cc",
-      "amd64": "6fb2e15c0052fe616e1958fcb46a7a3a8a611f0ae01644472d59fcfacacf81b4"
+      "arm64": "9c0a855ea5e22dfb9e03830a3ca93f957a8216c63effeac01ad55a80e3e3502e",
+      "amd64": "08391cf790f2965ebdde24b029c496c6455fc8847579b4090f0835445ee530b7"
     },
     "pairSsh": {
       "mac-pro": [
