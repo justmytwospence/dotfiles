@@ -44,3 +44,5 @@
 .pi/agent/extensions/pifi.js
 # 2026-12-20: ios-release moved to justmytwospence/agent-skills (per project).
 .agents/skills/ios-release
+# 2026-12-20: ios-signing, replaced by fastlane match.
+.local/bin/ios-signing
