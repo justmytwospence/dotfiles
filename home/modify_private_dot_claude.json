@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
 # ~/.claude.json: Claude Code's large state file. Only mcpServers is touched: every server in
-# dot_config/mcp/mcp.managed.json (as this host sees it: see `hosts` there) at user scope, except project servers, which go to local scope
-# (projects.<repo>.mcpServers) in their repos instead, as do servers a repo defines for pi only
-# (.pi/mcp.json; agent_settings.pi_servers_for_claude). Sign-in stays interactive (/mcp in Claude Code).
+# dot_config/mcp/mcp.managed.json (as this host sees it: see `hosts` there) at user scope; a
+# repository's own servers are committed in its .mcp.json. Sign-in stays interactive (/mcp in Claude Code).
 import os, sys
 sys.dont_write_bytecode = True  # no __pycache__ in the source tree
 os.environ["CHEZMOI_SOURCE_DIR"] = os.environ.get("CHEZMOI_SOURCE_DIR") or os.popen("chezmoi source-path").read().strip()
 sys.path.insert(0, os.path.join(os.environ["CHEZMOI_SOURCE_DIR"], "lib"))
 import agent_settings as a  # noqa: E402
 
-a.run_json(a.MCP_SOURCE,
-           lambda live, _: a.merge_claude_mcp(live, a.mcp_servers(), a.project_servers(),
-                                                  a.pi_servers_for_claude()))
+a.run_json(a.MCP_SOURCE, lambda live, _: a.merge_claude_mcp(live, a.mcp_servers()))

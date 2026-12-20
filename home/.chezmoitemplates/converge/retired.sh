@@ -779,6 +779,150 @@ for old_profile in "$shoulder_profiles"/project-* "$shoulder_profiles"/repo-*; d
     fi
     rm -rf "$old_profile" && gone "$old_profile"
 done
+# 2026-12-20: per-repo MCP overrides the retired 80-project-mcp step generated. Servers are user
+# scope now and a repo's own are committed, so the untracked pi, Codex, opencode and Antigravity
+# files it wrote (and their .git/info/exclude and .worktreeinclude lines) go. Only untracked files
+# are touched, and only the entries it wrote.
+python3 -B - "$HOME/Projects" <<'PY' || return 1
+import glob, json, os, re, subprocess, sys
+
+root = sys.argv[1]
+GENERATED = ("/.pi/mcp.json", "/.codex/config.toml", "/.opencode/opencode.jsonc", "/.agents/mcp_config.json")
+HEADER = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
+
+
+def say(path):
+    print("retired: " + path)
+
+
+def untracked(checkout, rel):
+    if not os.path.isdir(os.path.join(checkout, ".git")) and not os.path.isfile(os.path.join(checkout, ".git")):
+        return True
+    return subprocess.run(["git", "-C", checkout, "ls-files", "--error-unmatch", rel],
+                          capture_output=True).returncode != 0
+
+
+def load(path, jsonc=False):
+    try:
+        text = open(path).read()
+        if jsonc:
+            text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
+        data = json.loads(text)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save(path, data):
+    with open(path, "w") as handle:
+        handle.write(json.dumps(data, indent=2) + "\n")
+    say(path)
+
+
+def drop_empty_toml_tables(text):
+    """Remove each [mcp_servers.<name>] table whose only non-comment line is `enabled = true`."""
+    blocks, current = [], (None, [])
+    for line in text.splitlines():
+        match = HEADER.match(line)
+        if match and not line.lstrip().startswith("#"):
+            blocks.append(current)
+            current = (match.group(1).strip(), [line])
+        else:
+            current[1].append(line)
+    blocks.append(current)
+    out = []
+    for name, body in blocks:
+        if name and name.startswith("mcp_servers.") and name.count(".") == 1:
+            lines = [l.strip() for l in body[1:] if l.strip() and not l.strip().startswith("#")]
+            if lines == ["enabled = true"]:
+                continue
+        out.extend(body)
+    if out == text.splitlines():
+        return text
+    result = "\n".join(out).strip("\n")
+    return result + "\n" if result else ""
+
+
+def clean_lines(path, drop):
+    """Remove the exact lines in `drop` from a text file; delete the file when none is left."""
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return
+    kept = [l for l in lines if l not in drop]
+    if kept == lines:
+        return
+    if any(l.strip() for l in kept) or path.endswith("/exclude"):
+        with open(path, "w") as handle:
+            handle.write("".join(l + "\n" for l in kept))
+    else:
+        os.remove(path)
+    say(path)
+
+
+checkouts = [root]
+for repo in sorted(glob.glob(os.path.join(root, "*"))):
+    if os.path.isdir(os.path.join(repo, ".git")):
+        checkouts.append(repo)
+        checkouts.extend(sorted(glob.glob(os.path.join(repo, ".worktrees", "*"))))
+
+for checkout in checkouts:
+    rel = ".pi/mcp.json"
+    path = os.path.join(checkout, rel)
+    if os.path.isfile(path) and untracked(checkout, rel):
+        data = load(path)
+        servers = (data or {}).get("mcpServers")
+        if isinstance(servers, dict):
+            kept = {n: e for n, e in servers.items()
+                    if not (e == {"enabled": True} or (isinstance(e, dict) and "mirroredFrom" in e))}
+            if kept != servers:
+                data["mcpServers"] = kept
+                if not kept and set(data) == {"mcpServers"}:
+                    os.remove(path)
+                    say(path)
+                else:
+                    save(path, data)
+    rel = ".codex/config.toml"
+    path = os.path.join(checkout, rel)
+    if os.path.isfile(path) and untracked(checkout, rel):
+        text = open(path).read()
+        new = drop_empty_toml_tables(text)
+        if new != text:
+            if new.strip():
+                with open(path, "w") as handle:
+                    handle.write(new)
+            else:
+                os.remove(path)
+            say(path)
+    rel = ".opencode/opencode.jsonc"
+    path = os.path.join(checkout, rel)
+    if os.path.isfile(path) and untracked(checkout, rel):
+        data = load(path, jsonc=True)
+        servers = (data or {}).get("mcp")
+        if isinstance(servers, dict):
+            kept = {n: e for n, e in servers.items() if e != {"enabled": True}}
+            if kept != servers:
+                if kept:
+                    data["mcp"] = kept
+                else:
+                    del data["mcp"]
+                if data:
+                    save(path, data)
+                else:
+                    os.remove(path)
+                    say(path)
+    rel = ".agents/mcp_config.json"
+    path = os.path.join(checkout, rel)
+    if os.path.isfile(path) and untracked(checkout, rel):
+        os.remove(path)
+        say(path)
+    # Only a main checkout has .git/info (a worktree shares it).
+    if os.path.isdir(os.path.join(checkout, ".git")):
+        clean_lines(os.path.join(checkout, ".git", "info", "exclude"), set(GENERATED) | {"/.worktreeinclude"})
+        include = os.path.join(checkout, ".worktreeinclude")
+        if os.path.isfile(include) and untracked(checkout, ".worktreeinclude"):
+            clean_lines(include, set(GENERATED))
+PY
 return 0
 }
 run converge_retired

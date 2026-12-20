@@ -109,7 +109,6 @@ class Deployment(unittest.TestCase):
             "tor_client": {"mac-pro", "mac-air"},
             "lid_sleep_sudoers": {"mac-pro", "mac-air"},
             "vpn_dns": {"mac-pro", "mac-air"},
-            "project_mcp": set(self.HOSTS),
             "dotfiles_repo": {"mac-pro", "mac-air", "nuc"},
         }
         for host in self.HOSTS:
@@ -2071,7 +2070,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
 
     SCRIPT_HOSTS = {
         "bootstrap": set(HOSTS), "mac-uv": {"mac-pro", "mac-air"},
-        "retired": set(HOSTS), "uv-tools": set(HOSTS), "pi-packages": set(HOSTS), "pi-models": set(HOSTS), "project-mcp": set(HOSTS),
+        "retired": set(HOSTS), "uv-tools": set(HOSTS), "pi-packages": set(HOSTS), "pi-models": set(HOSTS),
         "brew-bundle": {"mac-pro", "mac-air"}, "node": {"mac-pro", "mac-air"}, "aac-touchid": {"mac-pro", "mac-air"},
         "paseo": {"mac-pro", "mac-air"},
         "zellij-app": {"mac-pro", "mac-air"},
@@ -2117,7 +2116,6 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
             "codexbar": (".chezmoidata/codexbar.json", "lib/codexbar_settings.py"),
             "rex-preferences": (".chezmoidata/rex.json", "lib/rex_settings.py"),
             "tor-client": ("dot_config/private_tor/torrc.tmpl",),
-            "project-mcp": ("dot_config/mcp/mcp.managed.json", "lib/agent_settings.py"),
             "retired": ("lib/retire_heeler.py",),
             "uv-tools": ("lib/uv_tools.py",),
             "mac-uv": (".chezmoidata/macos-tools.json",),
@@ -2134,7 +2132,7 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
 
     def test_all_host_script_and_config_syntax(self):
         names = sorted(p.name for p in (ROOT / ".chezmoiscripts").iterdir())
-        self.assertEqual(len(names), 28)
+        self.assertEqual(len(names), 27)
         self.assertTrue(all(n.startswith("run_onchange_") and n.endswith(".sh.tmpl") for n in names), names)
         for host in self.HOSTS:
             self.configure(host)

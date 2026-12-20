@@ -18,18 +18,13 @@
     "oauth.scope is pi-only: vercel advertises only openid, so without offline_access it issues",
     "no refresh token and pi must sign in again every hour. cloudflare's lists the scopes pi asks",
     "for (DNS write included); after changing it, sign in again (pi mcp login cloudflare).",
-    "enabled: false + projects (a marker, or a list of markers) and/or repos (directory names under",
-    "~/Projects; \".\" is ~/Projects itself) scopes a server: off at user level in every harness, switched",
-    "on on each chezmoi apply in the repos that contain a marker or are listed, in their existing",
-    ".worktrees/* checkouts and (through an untracked .worktreeinclude that PiFi reads) in new worktrees,",
-    "and switched off again in checkouts that stop matching (Claude Code: local scope in ~/.claude.json,",
-    "main checkouts only; pi, Codex, opencode: an enabled override in the checkout's .pi/mcp.json,",
-    ".codex/config.toml, .opencode/opencode.jsonc, kept out of git status).",
+    "Every server here is user scope in every harness: all of them defer MCP tools (Claude Code's tool",
+    "search, Codex's tool_search, pi's codemode), so a long list costs no context. A repository's own",
+    "servers are committed in its .mcp.json (Claude Code; pi reads it through pi-mcp-json) and",
+    ".codex/config.toml, not declared here.",
     "hosts: [<host>, ...] (chezmoi .host values) limits a server to those machines: on every other",
     "host it is written with enabled: false in every harness (Claude Code: removed), so a server",
-    "that needs something only one machine has (a local service, a command) stays off elsewhere.",
-    "Never combine hosts with projects/repos: scoped overrides can land in a repo's tracked files,",
-    "which are the same on every machine, so they would switch the server back on on other hosts."
+    "that needs something only one machine has (a local service, a command) stays off elsewhere."
   ],
   "mcpServers": {
     "paperless": {
@@ -39,17 +34,7 @@
       "oauth": {
         "clientId": "paperless-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "bayesDAG",
-        "bayesian-workflow",
-        "bio-discovery",
-        "crf-proteomics",
-        "effort-cubes",
-        "pacer",
-        "pymc-ledger"
-      ]
+      }
     },
     "boglefolio": {
       "type": "http",
@@ -58,15 +43,7 @@
       "oauth": {
         "clientId": "boglefolio-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        ".",
-        "boglefolio",
-        "finances",
-        "ynab-bot",
-        "ynab-mcp"
-      ]
+      }
     },
     "strava": {
       "type": "http",
@@ -75,24 +52,7 @@
       "oauth": {
         "clientId": "strava-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        ".",
-        "bikefit",
-        "effort-cubes",
-        "effort-curves",
-        "effort-curves-iq",
-        "firsttracks",
-        "fkt",
-        "groundcover",
-        "nextjs",
-        "pacer",
-        "strava-mcp",
-        "ultrasignup-analysis",
-        "vertfarm",
-        "vertmill"
-      ]
+      }
     },
     "garmin": {
       "type": "http",
@@ -101,20 +61,7 @@
       "oauth": {
         "clientId": "garmin-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        ".",
-        "effort-cubes",
-        "effort-curves",
-        "effort-curves-iq",
-        "firsttracks",
-        "garmin-mcp",
-        "groundcover",
-        "pacer",
-        "ultrasignup-analysis",
-        "vertmill"
-      ]
+      }
     },
     "inoreader": {
       "type": "http",
@@ -123,95 +70,34 @@
       "oauth": {
         "clientId": "inoreader-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        ".",
-        "blog",
-        "InoInk",
-        "inoreader-mcp",
-        "inoreader-obsidian",
-        "sd-plugins"
-      ]
+      }
     },
     "cloudflare": {
       "type": "http",
       "url": "https://mcp.cloudflare.com/mcp",
       "oauth": {
-        "scope": "offline_access user:read account:read zone.read dns.read dns.write registrar-domains.read page.write account-api-tokens.write"
+        "scope": "offline_access user:read account:read zone.read zone.write dns.read dns.write registrar-domains.read page.write account-api-tokens.write"
       },
-      "description": "Cloudflare API (whole account, via code mode): DNS, Registrar (domain search, availability and prices), Workers, Pages, R2, zones, settings and account API tokens. Sign in again after scope changes.",
-      "enabled": false,
-      "repos": [
-        ".",
-        "29ers",
-        "analysis",
-        "bikefit",
-        "blog",
-        "collie",
-        "effort-curves",
-        "firsttracks",
-        "gini",
-        "groundcover",
-        "herdr-web-ui",
-        "homelab",
-        "life-calendar",
-        "pifi",
-        "swipe-sort",
-        "vertmill"
-      ]
+      "description": "Cloudflare API (whole account, via code mode): DNS, Registrar (domain search, availability and prices), Workers, Pages, R2, zones, settings and account API tokens. Sign in again after scope changes."
     },
     "tabpfn": {
       "type": "http",
       "url": "https://api.priorlabs.ai/mcp/server",
-      "description": "TabPFN (Prior Labs): predict, classify or impute a column of any tabular data you meet (CSV or inline rows) in one call, with no model to train or code to write. Usage bills the connected Prior Labs account.",
-      "enabled": false,
-      "repos": [
-        ".",
-        "analysis",
-        "bio-discovery",
-        "crf-proteomics",
-        "fieldgoal-cpfr",
-        "fieldgoal-forecasting",
-        "insider-signal-model",
-        "matchmaker",
-        "mozilla",
-        "pacer",
-        "strella",
-        "toptal",
-        "ultrasignup-analysis",
-        "vo-data"
-      ]
+      "description": "TabPFN (Prior Labs): predict, classify or impute a column of any tabular data you meet (CSV or inline rows) in one call, with no model to train or code to write. Usage bills the connected Prior Labs account."
     },
     "vercel": {
       "type": "http",
       "url": "https://mcp.vercel.com",
-      "enabled": false,
-      "projects": [".vercel", "vercel.json"],
       "oauth": {
         "scope": "openid offline_access"
       },
-      "description": "Vercel: search Vercel docs; inspect teams, projects, deployments, and build and runtime logs; query Web Analytics; deploy.",
-      "repos": [
-        "pi-plugins"
-      ]
+      "description": "Vercel: search Vercel docs; inspect teams, projects, deployments, and build and runtime logs; query Web Analytics; deploy."
     },
     "telebrowser": {
       "hosts": ["nuc"],
       "command": "telebrowser",
       "args": ["mcp"],
       "description": "NUC fallback browser: a Chromium for this project on the NUC with its own persistent profile, for unattended work or downloads that must land on the NUC; prefer agent-shoulder (shoulder skill) when the user can share a tab from a Mac. Pages, DOM, console, network, downloads; browser_handoff when a human must sign in. Load the telebrowser skill first. NUC only."
-    },
-    "mobile": {
-      "enabled": false,
-      "projects": ".agents/skills/mobile-testing",
-      "repos": ["firsttracks", "herdr-web-ui", "swipe-sort", "vertmill"],
-      "command": "npx",
-      "args": ["--prefix", "/tmp", "-y", "@mobilenext/mobile-mcp@1.0.21"],
-      "env": {
-        "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer"
-      },
-      "description": "Drive iOS simulators and Android emulators (and real devices): screenshots, accessibility tree, taps, swipes, typing, open URL, install and launch apps, logs. On in repos with a native mobile app (or a mobile-testing skill) on every machine; it only finds devices where Xcode or adb is installed. Boot a simulator or emulator first."
     },
     "chrome-live": {
       "hosts": ["mac-pro", "mac-air"],
@@ -236,16 +122,7 @@
       "oauth": {
         "clientId": "ynab-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        ".",
-        "boglefolio",
-        "finances",
-        "homelab",
-        "ynab-bot",
-        "ynab-mcp"
-      ]
+      }
     },
     "hardcover": {
       "type": "http",
@@ -254,14 +131,7 @@
       "oauth": {
         "clientId": "hardcover-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        ".",
-        "hardcover-mcp",
-        "swipe-sort",
-        "tbr-sort"
-      ]
+      }
     },
     "minuspod": {
       "type": "http",
@@ -270,64 +140,7 @@
       "oauth": {
         "clientId": "minuspod-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab",
-        "minuspod-mcp"
-      ]
-    },
-    "komodo": {
-      "type": "http",
-      "url": "https://komodo.mcp.spencerboucher.com/mcp",
-      "description": "Read-only Komodo view of this homelab host: containers, compose projects, logs, images, networks, volumes, host stats and alerts",
-      "oauth": {
-        "clientId": "komodo-mcp",
-        "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab"
-      ]
-    },
-    "n8n": {
-      "type": "http",
-      "url": "https://n8n.mcp.spencerboucher.com/mcp",
-      "description": "n8n workflow automation on this homelab: search nodes, read, validate and edit workflows",
-      "oauth": {
-        "clientId": "n8n-mcp",
-        "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab"
-      ]
-    },
-    "grafana": {
-      "type": "http",
-      "url": "https://grafana.mcp.spencerboucher.com/mcp",
-      "description": "Read-only Grafana on this homelab: dashboards, Prometheus/Loki queries, alerts",
-      "oauth": {
-        "clientId": "grafana-mcp",
-        "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab"
-      ]
-    },
-    "b2": {
-      "type": "http",
-      "url": "https://b2.mcp.spencerboucher.com/mcp",
-      "description": "Backblaze B2 backup bucket of this homelab, read-only: list and inspect backup files",
-      "oauth": {
-        "clientId": "b2-mcp",
-        "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab"
-      ]
+      }
     },
     "todoist": {
       "type": "http",
@@ -336,11 +149,7 @@
       "oauth": {
         "clientId": "todoist-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab"
-      ]
+      }
     },
     "opengym": {
       "type": "http",
@@ -349,11 +158,7 @@
       "oauth": {
         "clientId": "opengym-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab"
-      ]
+      }
     },
     "reminders": {
       "type": "http",
@@ -362,24 +167,7 @@
       "oauth": {
         "clientId": "reminders-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab"
-      ]
-    },
-    "uptime": {
-      "type": "http",
-      "url": "https://uptime.mcp.spencerboucher.com/mcp",
-      "description": "Uptime Kuma on this homelab: endpoint and pipeline monitors, heartbeats, maintenance windows",
-      "oauth": {
-        "clientId": "uptime-mcp",
-        "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab"
-      ]
+      }
     },
     "shipshape": {
       "type": "http",
@@ -388,12 +176,7 @@
       "oauth": {
         "clientId": "shipshape-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab",
-        "shipshape"
-      ]
+      }
     },
     "marimohub": {
       "type": "http",
@@ -402,12 +185,7 @@
       "description": "MarimoHub notebooks on this homelab: discover projects/notebooks, start edit sessions, run code in a live kernel (pair via hermes/skills/marimo-pair)",
       "oauth": {
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab",
-        "pacing"
-      ]
+      }
     },
     "paperwork": {
       "type": "http",
@@ -416,34 +194,7 @@
       "oauth": {
         "clientId": "paperwork-mcp",
         "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab",
-        "paperless-mcp"
-      ]
-    },
-    "portainer": {
-      "type": "http",
-      "url": "https://portainer.mcp.spencerboucher.com/mcp",
-      "description": "Read-only Portainer on this homelab: environments, containers, stacks, images, logs through Portainer's API",
-      "oauth": {
-        "clientId": "portainer-mcp",
-        "callbackPort": 8765
-      },
-      "enabled": false,
-      "repos": [
-        "homelab"
-      ]
-    },
-    "neon": {
-      "type": "http",
-      "url": "https://mcp.neon.tech/mcp",
-      "description": "Neon serverless Postgres: projects, branches, schemas, SQL queries and migrations.",
-      "enabled": false,
-      "repos": [
-        "ifs-journal"
-      ]
+      }
     }
   }
 }

@@ -32,40 +32,20 @@ reaches all five.
   `home/private_dot_gemini/config/modify_mcp_config.json` merge it into `~/.claude.json`,
   `~/.codex/config.toml` and
   `~/.gemini/config/mcp_config.json`, leaving
-  every other server and setting alone. The mobile and chrome-live npm packages are pinned in
-  `mcp.managed.json`; update their exact versions deliberately. Edit mcp.managed.json,
+  every other server and setting alone. The chrome-live npm package is pinned in
+  `mcp.managed.json`; update its exact version deliberately. Edit mcp.managed.json,
   `chezmoi apply`. A server
   with `"hosts": ["nuc"]` exists only on those machines (chezmoi `.host`): everywhere else
   every harness gets it disabled (Claude Code and Antigravity: omitted), so a server that needs a local
-  service or command does not fail on the other machines. A server
-  with `"enabled": false` and `"projects"` (a marker or a list of markers) and/or `"repos"`
-  (directory names under `~/Projects`; `"."` is `~/Projects` itself) is scoped: off at
-  user level everywhere, and switched on, on every apply, in each repo under `~/Projects`
-  that contains a marker (vercel: `.vercel`, which `vercel link` writes, or `vercel.json`)
-  or is listed in `repos`, in the hub, and in that repo's existing `.worktrees/*`
-  checkouts. Claude Code gets it at local scope in `~/.claude.json` (main checkouts and
-  the hub only); Antigravity gets
-  the full server entry in the checkout's `.agents/mcp_config.json`; pi, Codex and
-  opencode get an `enabled` override in the checkout's `.pi/mcp.json`,
-  `.codex/config.toml` and `.opencode/opencode.jsonc` (listed in
-  `.git/info/exclude` when untracked), and Codex gets the repo trusted, without
-  which it ignores project config. New PiFi worktrees get the same files through an
-  untracked `.worktreeinclude` in the main checkout (PiFi copies the git-ignored files it
-  names; a tracked one is left alone); for a worktree made any other way, run
-  `bin/converge project-mcp`. A checkout that stops matching (a repo dropped from `repos`)
-  has the override we wrote removed again, and only that. Prefer declaring a repo's
-  servers here over its own `.mcp.json`/`.pi/mcp.json`, which reach only one harness each:
-  the homelab's own servers (komodo, grafana, n8n, ...) and ifs-journal's neon live here,
-  scoped with `repos`. A scoped server never also has `hosts`: its overrides can sit in a
-  repo's tracked files, the same on every machine (mobile is therefore scoped on every host
-  and simply finds no device where neither Xcode nor adb is installed). Servers a repo
-  defines for one harness only are mirrored to the other on every apply: `.mcp.json`
-  entries and Claude Code local-scope ones you add (`claude mcp add -s local`) go into the
-  checkout's untracked `.pi/mcp.json`, tagged `"mirroredFrom": "claude"` and removed with
-  their source; servers only a repo's `.pi/mcp.json` defines go to Claude Code's local
-  scope. A tracked `.pi/mcp.json` is never written: commit the repo's servers there
-  yourself. A new local-scope server reaches pi on the next run of the step (`bin/converge
-  project-mcp`). Signing in
+  service or command does not fail on the other machines.
+  Every server here is user scope in every harness, because all five defer MCP tools
+  (Claude Code's tool search, Codex's `tool_search`, pi's codemode), so a long list costs no
+  context. A repo's own servers (the homelab's komodo and grafana, ifs-journal's neon, the
+  mobile app repos' `mobile`) are committed in that repo's `.mcp.json` (Claude Code; pi reads
+  it through the `pi-mcp-json` plugin) and `.codex/config.toml`, never declared here. Claude
+  Code approves committed `.mcp.json` servers through `enableAllProjectMcpServers` in its
+  managed settings. A server removed from this file goes in `RETIRED_MCP`
+  (`lib/agent_settings.py`) so the merges delete it from the live files. Signing in
   stays interactive: `/mcp` in Claude Code, pi and `agy`, `codex mcp login <name>`,
   `opencode mcp auth <name>`. Antigravity's OAuth callback URI is
   `https://antigravity.google/oauth-callback`, so pre-registered Authelia clients
@@ -402,7 +382,7 @@ Old generated `.agents/tool-gate.json` must be entirely directory-only and
 covered by the replacement; duplicate Claude local grants need equivalent shared
 grants. Unrelated settings, comments, approvals and unmatched legacy grants stay.
 Malformed files warn and stay unchanged. Tracked Codex/OpenCode files are never
-rewritten by retirement. The project MCP converger remains separate.
+rewritten by retirement.
 
 An archived repository's unpublished local replacement permits retirement only
 on that machine. In particular, if the NUC lacks the tracked focus-notify

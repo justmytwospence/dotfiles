@@ -1,8 +1,6 @@
 """Tests for the Pi settings merge and managed configuration.
 Fixtures only: no live settings or checkouts are modified."""
 import copy
-import io
-import contextlib
 import json
 import os
 from pathlib import Path
@@ -330,15 +328,15 @@ class PiConfigFiles(unittest.TestCase):
 class HostScopedMcp(unittest.TestCase):
     SERVERS = {
         "everywhere": {"command": "a"},
-        "nuc-only": {"command": "b", "hosts": ["nuc"], "projects": ".x", "repos": ["r"]},
+        "nuc-only": {"command": "b", "hosts": ["nuc"]},
     }
 
     def test_listed_host_keeps_the_server_without_hosts(self):
         out = a.for_host(self.SERVERS, "nuc")
-        self.assertEqual(out["nuc-only"], {"command": "b", "projects": ".x", "repos": ["r"]})
+        self.assertEqual(out["nuc-only"], {"command": "b"})
         self.assertEqual(out["everywhere"], {"command": "a"})
 
-    def test_other_hosts_get_it_disabled_and_unscoped(self):
+    def test_other_hosts_get_it_disabled(self):
         out = a.for_host(self.SERVERS, "mac-pro")
         self.assertEqual(out["nuc-only"], {"command": "b", "enabled": False})
         self.assertNotIn("hosts", self.SERVERS["everywhere"])
@@ -476,10 +474,6 @@ class AgyConfig(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CHEZMOI_SOURCE_DIR": str(ROOT)}):
             mac_servers = a.mcp_servers(host="mac-pro")
             nuc_servers = a.mcp_servers(host="nuc")
-        # cloudflare and paperless are repo-scoped now; gate them here as if they were global.
-        for servers in (mac_servers, nuc_servers):
-            for name in ("cloudflare", "paperless"):
-                servers[name] = {k: v for k, v in servers[name].items() if k not in ("enabled", "repos")}
         live = {
             "mcpServers": {
                 "cloudflare": {
@@ -492,10 +486,9 @@ class AgyConfig(unittest.TestCase):
             }
         }
         mac_out = a.merge_agy_mcp(live, mac_servers)
-        # Wrong-host and project-scoped servers omitted globally.
+        # Wrong-host servers are omitted; the rest are global.
         self.assertNotIn("telebrowser", mac_out["mcpServers"])
-        self.assertNotIn("vercel", mac_out["mcpServers"])
-        self.assertNotIn("mobile", mac_out["mcpServers"])
+        self.assertIn("vercel", mac_out["mcpServers"])
         # User-added server and per-server tweaks (disabled, timeoutSeconds) survive.
         self.assertIn("custom-local", mac_out["mcpServers"])
         self.assertIs(mac_out["mcpServers"]["cloudflare"]["disabled"], True)
@@ -510,219 +503,39 @@ class AgyConfig(unittest.TestCase):
         nuc_out = a.merge_agy_mcp({}, nuc_servers)
         self.assertEqual(nuc_out["mcpServers"]["telebrowser"], {"command": "telebrowser", "args": ["mcp"]})
 
-    def test_enable_project_servers_writes_agy_workspace_mcp_config(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            projects = Path(tmp) / "Projects"
-            repo = projects / "demo"
-            repo.mkdir(parents=True)
-            subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
-            (repo / ".vercel").mkdir()
-            with mock.patch.dict(os.environ, {"CHEZMOI_SOURCE_DIR": str(ROOT), "CHEZMOI_HOST": "mac-pro"}), \
-                 mock.patch.object(a, "PROJECTS", str(projects)):
-                a.enable_project_servers()
-            agy_mcp = json.loads((repo / ".agents/mcp_config.json").read_text())
-            self.assertEqual(agy_mcp["mcpServers"]["vercel"], {"serverUrl": "https://mcp.vercel.com"})
-            exclude = (repo / ".git/info/exclude").read_text().splitlines()
-            self.assertIn("/.agents/mcp_config.json", exclude)
-
-    def _scoped_tree(self, tmp):
-        projects = Path(tmp) / "Projects"
-        for name in ("a", "b"):
-            repo = projects / name
-            repo.mkdir(parents=True)
-            subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
-        wt = projects / "a/.worktrees/w"
-        wt.mkdir(parents=True)
-        (wt / ".git").write_text("gitdir: elsewhere\n")
-        return projects
-
-    def _run_scoped(self, projects, servers):
-        with mock.patch.object(a, "PROJECTS", str(projects)), \
-             mock.patch.object(a, "mcp_servers", return_value=servers):
-            a.enable_project_servers()
-
-    def test_repos_scope_enables_listed_repo_its_worktrees_and_hub(self):
-        servers = {"s": {"url": "https://x", "enabled": False, "repos": [".", "a"]}}
-        with tempfile.TemporaryDirectory() as tmp:
-            projects = self._scoped_tree(tmp)
-            self._run_scoped(projects, servers)
-            for where in (projects / "a", projects / "a/.worktrees/w", projects):
-                data = json.loads((where / ".pi/mcp.json").read_text())
-                self.assertEqual(data, {"mcpServers": {"s": {"enabled": True}}}, where)
-            self.assertFalse((projects / "b/.pi/mcp.json").exists())
-            self.assertIn("/.pi/mcp.json", (projects / "a/.worktreeinclude").read_text().splitlines())
-            self.assertIn("/.worktreeinclude", (projects / "a/.git/info/exclude").read_text().splitlines())
-            self.assertFalse((projects / ".git").exists())
-
-    def test_marker_list_matches_any_marker(self):
-        servers = {"s": {"url": "https://x", "enabled": False, "projects": [".m1", "m2.json"]}}
-        with tempfile.TemporaryDirectory() as tmp:
-            projects = self._scoped_tree(tmp)
-            (projects / "b/m2.json").write_text("{}")
-            self._run_scoped(projects, servers)
-            self.assertTrue((projects / "b/.pi/mcp.json").exists())
-            self.assertFalse((projects / "a/.pi/mcp.json").exists())
-
-    def test_checkout_leaving_scope_loses_only_our_override(self):
-        servers = {"s": {"url": "https://x", "enabled": False, "repos": ["a"]}}
-        with tempfile.TemporaryDirectory() as tmp:
-            projects = self._scoped_tree(tmp)
-            b = projects / "b"
-            (b / ".pi").mkdir()
-            (b / ".pi/mcp.json").write_text(json.dumps({"mcpServers": {"s": {"enabled": True}, "other": {"url": "u"}}}))
-            (b / ".codex").mkdir()
-            (b / ".codex/config.toml").write_text("[mcp_servers.s]\nenabled = true\n\n[mcp_servers.other]\nurl = \"u\"\n")
-            (b / ".opencode").mkdir()
-            (b / ".opencode/opencode.jsonc").write_text(json.dumps({"mcp": {"s": {"enabled": True}, "other": {"enabled": True}}}))
-            (b / ".agents").mkdir()
-            (b / ".agents/mcp_config.json").write_text(json.dumps({"mcpServers": {"s": {"serverUrl": "https://x"}, "other": {"serverUrl": "u"}}}))
-            self._run_scoped(projects, servers)
-            self.assertEqual(json.loads((b / ".pi/mcp.json").read_text()), {"mcpServers": {"other": {"url": "u"}}})
-            self.assertEqual((b / ".codex/config.toml").read_text(), "[mcp_servers.other]\nurl = \"u\"\n")
-            self.assertEqual(json.loads((b / ".opencode/opencode.jsonc").read_text()), {"mcp": {"other": {"enabled": True}}})
-            self.assertEqual(json.loads((b / ".agents/mcp_config.json").read_text()), {"mcpServers": {"other": {"serverUrl": "u"}}})
-
-    def test_scoped_servers_are_never_host_limited(self):
-        servers = json.loads((ROOT / "dot_config/mcp/mcp.managed.json").read_text())["mcpServers"]
-        for name, server in servers.items():
-            if server.get("projects") or server.get("repos"):
-                self.assertNotIn("hosts", server, name)
-
-    def test_pi_and_claude_conversions(self):
-        self.assertEqual(a._pi_from_claude({"type": "stdio", "command": "npx", "args": ["x"], "env": {}}),
-                         {"command": "npx", "args": ["x"], a.MIRROR_TAG: "claude"})
-        self.assertEqual(a._pi_from_claude({"type": "http", "url": "u", "headers": {"h": "${T}"},
-                                            "oauth": {"clientId": "c", "callbackPort": 8766}}),
-                         {"url": "u", "headers": {"h": "${T}"}, "oauth": {"clientId": "c", "callbackPort": 8766},
-                          a.MIRROR_TAG: "claude"})
-        self.assertEqual(a._claude_from_pi({"url": "u", "oauth": {"clientId": "c", "callbackPort": 8765},
-                                            "exposure": "codemode", "description": "d"}),
-                         {"type": "http", "url": "u", "oauth": {"clientId": "c", "callbackPort": 8766}})
-        self.assertEqual(a._claude_from_pi({"url": "u", "oauth": {"scope": "s"}}), {"type": "http", "url": "u"})
-        self.assertEqual(a._claude_from_pi({"command": "bash", "args": ["./x.sh"], "cwd": "."}),
-                         {"type": "stdio", "command": "bash", "args": ["./x.sh"]})
-        self.assertIsNone(a._claude_from_pi({"command": "x", "cwd": "sub"}))
-        self.assertIsNone(a._claude_from_pi({"url": "u", "auth": "anthropic"}))
-
-    def _mirror_tree(self, tmp):
-        projects = Path(tmp) / "Projects"
-        repo = projects / "r"
-        repo.mkdir(parents=True)
-        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
-        return projects, repo
-
-    def test_mirror_claude_servers_into_pi_and_back_out(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            projects, repo = self._mirror_tree(tmp)
-            (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {
-                "duck": {"command": "uvx", "args": ["d"]}, "shared": {"url": "https://s"}}}))
-            (repo / ".pi").mkdir()
-            (repo / ".pi/mcp.json").write_text(json.dumps({"mcpServers": {
-                "shared": {"url": "https://mine"}, "vercel": {"enabled": True}}}))
-            claude = {"projects": {os.path.realpath(repo): {"mcpServers": {
-                "local": {"type": "stdio", "command": "npx", "args": ["l"]},
-                "vercel": {"type": "http", "url": "https://mcp.vercel.com"}}}}}
-            run = lambda: a.mirror_project_servers(claude)
-            with mock.patch.object(a, "PROJECTS", str(projects)), \
-                 mock.patch.object(a, "mcp_servers", return_value={"vercel": {"url": "https://mcp.vercel.com"}}), \
-                 contextlib.redirect_stdout(io.StringIO()):
-                run()
-                pi = json.loads((repo / ".pi/mcp.json").read_text())["mcpServers"]
-                # pi's own definitions and managed overrides stay; Claude's others are mirrored.
-                self.assertEqual(pi["shared"], {"url": "https://mine"})
-                self.assertEqual(pi["vercel"], {"enabled": True})
-                self.assertEqual(pi["duck"], {"command": "uvx", "args": ["d"], a.MIRROR_TAG: "claude"})
-                self.assertEqual(pi["local"], {"command": "npx", "args": ["l"], a.MIRROR_TAG: "claude"})
-                self.assertIn("/.pi/mcp.json", (repo / ".git/info/exclude").read_text())
-                before = (repo / ".pi/mcp.json").read_text()
-                run()
-                self.assertEqual((repo / ".pi/mcp.json").read_text(), before)
-                # A source that goes away takes its mirror with it.
-                (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"shared": {"url": "https://s"}}}))
-                run()
-                pi = json.loads((repo / ".pi/mcp.json").read_text())["mcpServers"]
-                self.assertNotIn("duck", pi)
-                self.assertIn("local", pi)
-
-    def test_tracked_pi_file_is_not_mirrored_into(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            projects, repo = self._mirror_tree(tmp)
-            (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"duck": {"command": "uvx"}}}))
-            (repo / ".pi").mkdir()
-            own = json.dumps({"mcpServers": {}})
-            (repo / ".pi/mcp.json").write_text(own)
-            subprocess.run(["git", "-C", str(repo), "add", ".pi/mcp.json"], check=True)
-            with mock.patch.object(a, "PROJECTS", str(projects)), \
-                 mock.patch.object(a, "mcp_servers", return_value={}):
-                a.mirror_project_servers({})
-            self.assertEqual((repo / ".pi/mcp.json").read_text(), own)
-
-    def test_pi_only_servers_reach_claude_local_scope(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            projects, repo = self._mirror_tree(tmp)
-            (repo / ".pi").mkdir()
-            (repo / ".pi/mcp.json").write_text(json.dumps({"mcpServers": {
-                "mail": {"url": "https://m", "exposure": "codemode"},
-                "ynab": {"url": "https://y"},
-                "copy": {"command": "x", a.MIRROR_TAG: "claude"},
-                "both": {"url": "https://b"}}}))
-            (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"both": {"url": "https://b"}}}))
-            with mock.patch.object(a, "PROJECTS", str(projects)), \
-                 mock.patch.object(a, "mcp_servers", return_value={"ynab": {"url": "https://y"}}):
-                want = a.pi_servers_for_claude()
-            real = os.path.realpath(repo)
-            self.assertEqual(want, {real: {"mail": {"type": "http", "url": "https://m"}}})
-            out = a.merge_claude_mcp({}, {}, None, want)
-            self.assertEqual(out["projects"][real]["mcpServers"], {"mail": {"type": "http", "url": "https://m"}})
-            self.assertEqual(a.merge_claude_mcp(copy.deepcopy(out), {}, None, want), out)
-
     def test_claude_purges_retired_servers_from_project_scope(self):
         live = {"projects": {"/r": {"mcpServers": {"obsidian": {"url": "o"}, "mine": {"url": "m"}}}}}
         out = a.merge_claude_mcp(live, {})
         self.assertEqual(out["projects"]["/r"]["mcpServers"], {"mine": {"url": "m"}})
         self.assertEqual(a.merge_claude_mcp(out, {}), out)
 
-    def test_repo_defined_server_is_not_edited(self):
-        servers = {"s": {"url": "https://x", "enabled": False, "repos": ["a"]}}
-        with tempfile.TemporaryDirectory() as tmp:
-            projects = self._scoped_tree(tmp)
-            (projects / "a/.pi").mkdir()
-            own = json.dumps({"mcpServers": {"s": {"type": "http", "url": "https://own"}}})
-            (projects / "a/.pi/mcp.json").write_text(own)
-            self._run_scoped(projects, servers)
-            self.assertEqual((projects / "a/.pi/mcp.json").read_text(), own)
-
-    def test_tracked_worktreeinclude_is_left_alone(self):
-        servers = {"s": {"url": "https://x", "enabled": False, "repos": ["a"]}}
-        with tempfile.TemporaryDirectory() as tmp:
-            projects = self._scoped_tree(tmp)
-            (projects / "a/.worktreeinclude").write_text(".env\n")
-            subprocess.run(["git", "-C", str(projects / "a"), "add", ".worktreeinclude"], check=True, capture_output=True)
-            self._run_scoped(projects, servers)
-            self.assertEqual((projects / "a/.worktreeinclude").read_text(), ".env\n")
-
-    def test_merge_claude_mcp_removes_stale_local_scope(self):
-        server = {"url": "https://x", "enabled": False, "repos": ["a"]}
-        entry = a._claude_entry(server)
+    def test_merge_claude_mcp_drops_local_copy_of_user_server(self):
+        server = {"url": "https://x"}
         live = {"projects": {
-            "/r1": {"mcpServers": {"s": entry, "keep": {"type": "stdio", "command": "c", "args": [], "env": {}}}},
-            "/r2": {"mcpServers": {"s": {"type": "http", "url": "https://other"}}},
+            "/r": {"mcpServers": {"s": a._claude_entry(server), "keep": {"type": "http", "url": "https://k"}}},
+            "/d": {"mcpServers": {"s": {"type": "http", "url": "https://other"}}},
         }}
-        out = a.merge_claude_mcp(live, {"s": server}, {"s": ["/r3"]})
-        self.assertNotIn("s", out["projects"]["/r1"]["mcpServers"])
-        self.assertIn("keep", out["projects"]["/r1"]["mcpServers"])
-        self.assertEqual(out["projects"]["/r2"]["mcpServers"]["s"]["url"], "https://other")
-        self.assertIn("s", out["projects"]["/r3"]["mcpServers"])
+        out = a.merge_claude_mcp(live, {"s": server})
+        self.assertEqual(set(out["projects"]["/r"]["mcpServers"]), {"keep"})
+        # A local entry that differs from the user-scope server is the repo's own: kept.
+        self.assertEqual(out["projects"]["/d"]["mcpServers"]["s"]["url"], "https://other")
+        self.assertIn("s", out["mcpServers"])
+        self.assertEqual(a.merge_claude_mcp(copy.deepcopy(out), {"s": server}), out)
 
-    def test_scoped_servers_are_off_at_user_level(self):
+    def test_every_managed_server_is_user_scope(self):
         servers = json.loads((ROOT / "dot_config/mcp/mcp.managed.json").read_text())["mcpServers"]
         self.assertNotIn("context7", servers)
         for name, server in servers.items():
-            if server.get("projects") or server.get("repos"):
-                self.assertIs(server.get("enabled"), False, name)
-            repos = server.get("repos", [])
-            self.assertEqual(len(repos), len(set(repos)), name)
-            self.assertTrue(all(isinstance(r, str) for r in repos), name)
+            for key in ("enabled", "repos", "projects"):
+                self.assertNotIn(key, server, name)
+        for name in ("komodo", "n8n", "grafana", "b2", "portainer", "uptime", "neon", "mobile"):
+            self.assertNotIn(name, servers)
+            self.assertIn(name, a.RETIRED_MCP)
+        self.assertIn("zone.write", servers["cloudflare"]["oauth"]["scope"].split())
+
+    def test_claude_approves_committed_mcp_json(self):
+        managed = json.loads((ROOT / "private_dot_claude/settings.managed.json").read_text())
+        self.assertIs(managed["enableAllProjectMcpServers"], True)
 
     def test_agy_slack_ask_rules_cover_all_claude_slack_write_guards(self):
         claude = json.loads((ROOT / "private_dot_claude/settings.managed.json").read_text())

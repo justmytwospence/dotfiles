@@ -1,6 +1,7 @@
 {
   "syncClaudeAiSkills": false,
   "syncClaudeAiPlugins": false,
+  "enableAllProjectMcpServers": true,
   "env": {
     "CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT": "1"
   },

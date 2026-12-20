@@ -76,10 +76,8 @@ class CodexBootstrap(unittest.TestCase):
             '    assert os.environ["TEST_PRESERVED"] == "yes"\n'
             '    return text\n')
         (lib / "agent_settings.py").write_text(
-            'def project_servers(): return {}\n'
             'def mcp_servers(): return {}\n'
-            'def merge_codex_toml(text, servers): return text\n'
-            'def trust_codex_projects(text, repos): return text\n')
+            'def merge_codex_toml(text, servers): return text\n')
         # Simulate 3.9's missing parsers in the initial interpreter only.
         (self.root / "sitecustomize.py").write_text(
             'import importlib.abc, os, sys, types\n'
@@ -446,19 +444,16 @@ class Templates(unittest.TestCase):
                         for path in policy["derived"]["paths"]
                     ])
 
-    def test_codex_caller_trusts_only_mcp_repos(self):
+    def test_codex_caller_adds_no_project_trust(self):
         output = io.StringIO()
         with mock.patch.dict(os.environ, {"CHEZMOI_SOURCE_DIR": str(ROOT)}), \
-                mock.patch.object(d.a, "project_servers", return_value={"vercel": ["/mcp", "/mcp"]}), \
                 mock.patch.object(d.a, "mcp_servers", return_value={}), \
                 mock.patch.object(d.a, "merge_codex_toml", side_effect=lambda text, servers: text), \
                 mock.patch.object(d, "codex_global", side_effect=lambda text: text), \
                 mock.patch("sys.stdin", io.StringIO('model = "local"\n')), \
                 mock.patch("sys.stdout", output):
             runpy.run_path(str(ROOT / "private_dot_codex/modify_private_config.toml"))
-        self.assertEqual(tomllib.loads(output.getvalue()), {
-            "model": "local", "projects": {"/mcp": {"trust_level": "trusted"}},
-        })
+        self.assertEqual(tomllib.loads(output.getvalue()), {"model": "local"})
 
     def test_project_generators_are_removed(self):
         for path in (ROOT / "Projects").rglob("*"):

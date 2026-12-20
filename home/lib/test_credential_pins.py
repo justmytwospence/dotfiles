@@ -50,12 +50,11 @@ class NpmrcPermissions(unittest.TestCase):
 
 
 class McpPins(unittest.TestCase):
-    def test_pins_and_host_project_gates(self):
+    def test_pins_and_host_gates(self):
         with mock.patch.dict(os.environ, {"CHEZMOI_SOURCE_DIR": str(ROOT)}):
             for host in ("mac-pro", "mac-air", "nuc", "agentbox-box"):
                 servers = settings.mcp_servers(host=host)
-                mobile, chrome = servers["mobile"], servers["chrome-live"]
-                self.assertEqual(mobile["args"], ["--prefix", "/tmp", "-y", "@mobilenext/mobile-mcp@1.0.21"])
+                chrome = servers["chrome-live"]
                 self.assertEqual(chrome["args"][3], "chrome-devtools-mcp@1.15.0")
                 self.assertIn("--redactNetworkHeaders", chrome["args"])
                 # A temporary browser of its own, never the user's running Chrome (agent-shoulder
@@ -64,10 +63,6 @@ class McpPins(unittest.TestCase):
                 for flag in chrome["args"]:
                     self.assertFalse(flag.startswith(("--autoConnect", "--auto-connect", "--experimentalIncludeAllPages",
                                                       "--browserUrl", "--browser-url", "--wsEndpoint", "--userDataDir")), flag)
-                self.assertFalse(mobile["enabled"])
-                # Scoped on every host: overrides can sit in tracked repo files (mcp.managed.json).
-                self.assertEqual(mobile["projects"], ".agents/skills/mobile-testing")
-                self.assertIn("firsttracks", mobile["repos"])
                 if host.startswith("mac-"):
                     self.assertNotIn("enabled", chrome)
                 else:

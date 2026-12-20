@@ -446,7 +446,9 @@ MCP_SOURCE = "dot_config/mcp/mcp.managed.json"
 # Shared servers that were removed from mcp.managed.json: the merges delete them from the
 # live Claude Code and Codex files (pi's and opencode's files are rendered whole). Dropping
 # a name from mcp.managed.json alone would leave it behind as unmanaged state.
-RETIRED_MCP = ("chrome-devtools", "obsidian", "context7")  # obsidian: 2026-12-04; context7: 2026-12-19
+RETIRED_MCP = ("chrome-devtools", "obsidian", "context7",  # obsidian: 2026-12-04; context7: 2026-12-19
+               # 2026-12-20: project servers, now committed in their repos
+               "komodo", "n8n", "grafana", "b2", "portainer", "uptime", "neon", "mobile")
 
 
 def current_host():
@@ -460,7 +462,7 @@ def current_host():
 
 
 def for_host(servers, host):
-    """Apply `hosts`: a server limited to other machines is disabled and unscoped here (the same
+    """Apply `hosts`: a server limited to other machines is disabled here (the same
     rule dot_config/mcp/mcp.json.tmpl applies for pi), and `hosts` itself is dropped."""
     out = {}
     for name, server in servers.items():
@@ -468,8 +470,6 @@ def for_host(servers, host):
         hosts = server.pop("hosts", None)
         if hosts is not None and host not in hosts:
             server["enabled"] = False
-            server.pop("projects", None)
-            server.pop("repos", None)
         out[name] = server
     return out
 
@@ -478,386 +478,6 @@ def mcp_servers(skip=(), host=None):
     """The shared server set (mcp.managed.json) as this host sees it, minus `skip`."""
     servers = for_host(load_managed(MCP_SOURCE)["mcpServers"], host if host is not None else current_host())
     return {name: server for name, server in servers.items() if name not in skip}
-
-
-# Project servers: a shared server with "enabled": false plus "projects" (a marker, or a list of
-# markers) and/or "repos" (directory names under PROJECTS; "." is PROJECTS itself) is off at user
-# level everywhere and switched on, per harness, in each matching repository under PROJECTS, in
-# its existing .worktrees/* checkouts and (through an untracked .worktreeinclude) in new ones.
-# A checkout that stops matching has the override removed again.
-PROJECTS = os.path.join(HOME, "Projects")
-HUB = "."
-# What each harness reads from a checkout; PiFi copies these into new worktrees.
-PROJECT_FILES = (".pi/mcp.json", ".codex/config.toml", ".opencode/opencode.jsonc", ".agents/mcp_config.json")
-
-
-def _markers(server):
-    marker = server.get("projects")
-    if not marker:
-        return []
-    return [marker] if isinstance(marker, str) else list(marker)
-
-
-def _scoped(server):
-    return bool(_markers(server) or server.get("repos"))
-
-
-def _main_repos():
-    """Realpaths of the git repositories directly under PROJECTS."""
-    out = []
-    if os.path.isdir(PROJECTS):
-        for entry in sorted(os.listdir(PROJECTS)):
-            repo = os.path.join(PROJECTS, entry)
-            if os.path.isdir(os.path.join(repo, ".git")):
-                out.append(os.path.realpath(repo))
-    return out
-
-
-def project_servers():
-    """{name: [checkout, ...]} for every scoped server: matching repositories under PROJECTS
-    (a marker exists in them, or their name is in `repos`), then PROJECTS itself when `repos`
-    lists "."."""
-    out = {}
-    for name, server in mcp_servers().items():
-        if not _scoped(server):
-            continue
-        repos = [r for r in _main_repos()
-                 if os.path.basename(r) in (server.get("repos") or [])
-                 or any(os.path.exists(os.path.join(r, m)) for m in _markers(server))]
-        if HUB in (server.get("repos") or []) and os.path.isdir(PROJECTS):
-            repos.append(os.path.realpath(PROJECTS))
-        out[name] = repos
-    return out
-
-
-def _worktrees(repo):
-    """Realpaths of the linked worktrees in <repo>/.worktrees (their .git is a file)."""
-    base = os.path.join(repo, ".worktrees")
-    if not os.path.isdir(base):
-        return []
-    return [os.path.realpath(os.path.join(base, e)) for e in sorted(os.listdir(base))
-            if os.path.isfile(os.path.join(base, e, ".git"))]
-
-
-def _all_checkouts():
-    out = []
-    for repo in _main_repos():
-        out.append(repo)
-        out.extend(_worktrees(repo))
-    if os.path.isdir(PROJECTS):
-        out.append(os.path.realpath(PROJECTS))
-    return out
-
-
-def _label(checkout):
-    real = os.path.realpath(PROJECTS)
-    if checkout == real:
-        return "Projects"
-    rel = os.path.relpath(checkout, real).split(os.sep)
-    return rel[0] if len(rel) == 1 else "%s/%s" % (rel[0], rel[-1])
-
-
-def _exclude(repo, rel):
-    """Keep a generated file out of the repo's git status without touching its .gitignore.
-    Only a main checkout has .git/info; worktrees share it and the hub has no git."""
-    import subprocess
-    if not os.path.isdir(os.path.join(repo, ".git")):
-        return
-    tracked = subprocess.run(["git", "-C", repo, "ls-files", "--error-unmatch", rel], capture_output=True).returncode == 0
-    ignored = subprocess.run(["git", "-C", repo, "check-ignore", "-q", rel], capture_output=True).returncode == 0
-    if tracked or ignored:
-        return
-    path = os.path.join(repo, ".git", "info", "exclude")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a") as handle:
-        handle.write("/%s\n" % rel)
-
-
-def _write_if_changed(path, text):
-    old = open(path).read() if os.path.exists(path) else None
-    if old == text:
-        return False
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as handle:
-        handle.write(text)
-    return True
-
-
-def _read_json(path, jsonc=False):
-    """The parsed file, {} when missing, None when unparsable."""
-    if not os.path.exists(path):
-        return {}
-    try:
-        text = open(path).read()
-        if jsonc:
-            text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
-        data = json.loads(text)
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _enable_in(checkout, name, server):
-    """Switch `name` on in one checkout for pi (.pi/mcp.json), Codex (.codex/config.toml),
-    opencode (.opencode/opencode.jsonc) and Antigravity (.agents/mcp_config.json): pi, Codex and
-    opencode override just `enabled` over the user-level entry, while Antigravity gets the full
-    server entry (its global file omits project servers to avoid name collisions). Returns the
-    files that changed."""
-    changed = []
-    rel = ".pi/mcp.json"
-    path = os.path.join(checkout, rel)
-    data = json.load(open(path)) if os.path.exists(path) else {}
-    entry = data.setdefault("mcpServers", {}).setdefault(name, {})
-    # A repo that defines the server itself (a url or command) is not ours to edit.
-    if not (entry.get("url") or entry.get("command")):
-        entry["enabled"] = True
-        if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-            changed.append(rel)
-    # Codex: project config layers merge table by table.
-    rel = ".codex/config.toml"
-    path = os.path.join(checkout, rel)
-    text = open(path).read() if os.path.exists(path) else ""
-    if _write_if_changed(path, _set_toml_key(text, "mcp_servers.%s" % name, "enabled", "true")):
-        changed.append(rel)
-    # opencode: .opencode/ config merges over the global one, key by key.
-    rel = ".opencode/opencode.jsonc"
-    path = os.path.join(checkout, rel)
-    data = json.loads(re.sub(r"^\s*//.*$", "", open(path).read(), flags=re.M)) if os.path.exists(path) else {}
-    data.setdefault("mcp", {}).setdefault(name, {})["enabled"] = True
-    if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-        changed.append(rel)
-    rel = ".agents/mcp_config.json"
-    path = os.path.join(checkout, rel)
-    data = json.load(open(path)) if os.path.exists(path) else {}
-    have = (data.get("mcpServers") or {}).get(name)
-    if have is None or _agy_spec(have) != _agy_spec(server):
-        data.setdefault("mcpServers", {})[name] = _agy_entry(server)
-        if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-            changed.append(rel)
-    return changed
-
-
-def _drop_toml_table(text, table):
-    """Remove [table] when it holds nothing but `enabled = true` (what _enable_in wrote)."""
-    blocks, current = [], (None, [])
-    for line in text.splitlines():
-        match = _HEADER.match(line)
-        if match and not line.lstrip().startswith("#"):
-            blocks.append(current)
-            current = (match.group(1).strip(), [line])
-        else:
-            current[1].append(line)
-    blocks.append(current)
-    out = []
-    for name, body in blocks:
-        if name == table:
-            lines = [l.strip() for l in body[1:] if l.strip() and not l.strip().startswith("#")]
-            if lines == ["enabled = true"]:
-                continue
-        out.extend(body)
-    if len(out) == len(text.splitlines()):
-        return text
-    result = "\n".join(out).strip("\n")
-    return result + "\n" if result else ""
-
-
-def _disable_in(checkout, name, server):
-    """Undo _enable_in for the entries it wrote (and only those). Returns the files changed."""
-    changed = []
-    rel = ".pi/mcp.json"
-    path = os.path.join(checkout, rel)
-    data = _read_json(path)
-    if data and (data.get("mcpServers") or {}).get(name) == {"enabled": True}:
-        del data["mcpServers"][name]
-        if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-            changed.append(rel)
-    rel = ".codex/config.toml"
-    path = os.path.join(checkout, rel)
-    if os.path.exists(path):
-        text = open(path).read()
-        if _write_if_changed(path, _drop_toml_table(text, "mcp_servers.%s" % name)):
-            changed.append(rel)
-    rel = ".opencode/opencode.jsonc"
-    path = os.path.join(checkout, rel)
-    data = _read_json(path, jsonc=True)
-    if data and (data.get("mcp") or {}).get(name) == {"enabled": True}:
-        del data["mcp"][name]
-        if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-            changed.append(rel)
-    rel = ".agents/mcp_config.json"
-    path = os.path.join(checkout, rel)
-    data = _read_json(path)
-    have = (data or {}).get("mcpServers", {}).get(name)
-    if have is not None and _agy_spec(have) == _agy_spec(server):
-        del data["mcpServers"][name]
-        if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-            changed.append(rel)
-    return changed
-
-
-def _worktreeinclude(repo):
-    """PiFi copies the git-ignored files that a repo's .worktreeinclude names into each new
-    worktree: list the harness project files there, unless the repo tracks its own list."""
-    import subprocess
-    if not os.path.isdir(os.path.join(repo, ".git")):
-        return False
-    rel = ".worktreeinclude"
-    if subprocess.run(["git", "-C", repo, "ls-files", "--error-unmatch", rel], capture_output=True).returncode == 0:
-        return False
-    path = os.path.join(repo, rel)
-    text = open(path).read() if os.path.exists(path) else ""
-    have = set(text.splitlines())
-    missing = ["/" + f for f in PROJECT_FILES if "/" + f not in have]
-    if not missing:
-        return False
-    if text and not text.endswith("\n"):
-        text += "\n"
-    _write_if_changed(path, text + "\n".join(missing) + "\n")
-    _exclude(repo, rel)
-    return True
-
-
-def enable_project_servers():
-    """Switch each scoped server on in its checkouts (matching repositories, their existing
-    .worktrees/* checkouts and the hub) and off again in every other checkout that still has
-    the override we wrote. Claude Code gets the full server at local scope from
-    modify_private_dot_claude.json instead. Generated files that git would otherwise show go
-    into the repo's .git/info/exclude. Prints what changed."""
-    all_servers = mcp_servers()
-    for name, repos in project_servers().items():
-        server = all_servers[name]
-        targets = set()
-        for repo in repos:
-            for checkout in [repo] + _worktrees(repo):
-                targets.add(checkout)
-                changed = _enable_in(checkout, name, server)
-                for rel in changed:
-                    _exclude(repo, rel)
-                if changed:
-                    print("%s: %s on in %s" % (_label(checkout), name, ", ".join(changed)))
-            _worktreeinclude(repo)
-        for checkout in _all_checkouts():
-            if checkout in targets:
-                continue
-            changed = _disable_in(checkout, name, server)
-            if changed:
-                print("%s: %s off in %s" % (_label(checkout), name, ", ".join(changed)))
-
-
-# Repo-owned servers: a repository (or Claude Code's local scope for it) may define servers for
-# one harness only: .mcp.json reaches Claude Code, .pi/mcp.json pi. mirror_project_servers()
-# copies Claude Code's into .pi/mcp.json (tagged MIRROR_TAG, so they are updated and removed
-# with their source) and pi_servers_for_claude() feeds pi's into Claude Code's local scope, so
-# the two harnesses see the same servers in every checkout. A tracked .pi/mcp.json is the
-# repo's to change: it is never written here.
-MIRROR_TAG = "mirroredFrom"
-_PI_KEYS = ("command", "args", "env", "cwd", "url", "headers")
-
-
-def _defines(entry):
-    return isinstance(entry, dict) and bool(entry.get("url") or entry.get("command"))
-
-
-def _pi_from_claude(entry):
-    out = {k: entry[k] for k in _PI_KEYS if entry.get(k) not in (None, {}, [])}
-    oauth = {k: v for k, v in (entry.get("oauth") or {}).items() if k in ("clientId", "callbackPort")}
-    if oauth:
-        out["oauth"] = oauth
-    out[MIRROR_TAG] = "claude"
-    return out
-
-
-def _claude_from_pi(entry):
-    """Claude Code's form of a pi server, or None when it has no equivalent (a provider `auth`,
-    or a cwd other than the project root, which Claude Code cannot set)."""
-    if entry.get("auth") or entry.get("cwd") not in (None, ".", "./"):
-        return None
-    if entry.get("url"):
-        out = {"type": "http", "url": entry["url"]}
-        if entry.get("headers"):
-            out["headers"] = dict(entry["headers"])
-        oauth = entry.get("oauth") or {}
-        if oauth.get("clientId"):
-            port = oauth.get("callbackPort")
-            # Our Authelia clients: pi listens on 127.0.0.1:8765, Claude Code on localhost:8766.
-            out["oauth"] = {"clientId": oauth["clientId"],
-                            "callbackPort": CALLBACK_PORT["claude"] if port in (None, 8765) else port}
-        return out
-    out = {"type": "stdio", "command": entry["command"], "args": list(entry.get("args") or [])}
-    if entry.get("env"):
-        out["env"] = dict(entry["env"])
-    return out
-
-
-def _tracked(repo, rel):
-    import subprocess
-    return subprocess.run(["git", "-C", repo, "ls-files", "--error-unmatch", rel],
-                          capture_output=True).returncode == 0
-
-
-def _claude_live():
-    path = os.path.join(HOME, ".claude.json")
-    return _read_json(path) or {}
-
-
-def pi_servers_for_claude():
-    """{repo: {name: Claude entry}}: the servers each main checkout's .pi/mcp.json defines itself
-    (not mirrored there from Claude Code) that its .mcp.json does not, minus the shared set's
-    names (those reach Claude Code from mcp.managed.json)."""
-    managed = set(mcp_servers())
-    out = {}
-    for repo in _main_repos():
-        pi = (_read_json(os.path.join(repo, ".pi/mcp.json")) or {}).get("mcpServers") or {}
-        cc = (_read_json(os.path.join(repo, ".mcp.json")) or {}).get("mcpServers") or {}
-        want = {}
-        for name, entry in pi.items():
-            if not _defines(entry) or entry.get(MIRROR_TAG) or name in cc or name in managed:
-                continue
-            converted = _claude_from_pi(entry)
-            if converted:
-                want[name] = converted
-        if want:
-            out[repo] = want
-    return out
-
-
-def mirror_project_servers(claude=None):
-    """Copy the servers Claude Code sees in each checkout and pi does not (its .mcp.json, and
-    its local scope in ~/.claude.json minus shared and pi-mirrored ones) into the checkout's
-    .pi/mcp.json, and drop mirrored copies whose source is gone. Prints what changed."""
-    claude = _claude_live() if claude is None else claude
-    managed = set(mcp_servers())
-    from_pi = pi_servers_for_claude()
-    for repo in _main_repos():
-        for checkout in [repo] + _worktrees(repo):
-            rel = ".pi/mcp.json"
-            if _tracked(checkout, rel):
-                continue
-            path = os.path.join(checkout, rel)
-            data = _read_json(path)
-            if data is None:
-                continue
-            have = data.get("mcpServers") or {}
-            source = dict(((claude.get("projects") or {}).get(checkout) or {}).get("mcpServers") or {})
-            for name in list(source):
-                if name in managed or name in from_pi.get(checkout, {}):
-                    source.pop(name)
-            source.update((_read_json(os.path.join(checkout, ".mcp.json")) or {}).get("mcpServers") or {})
-            want = {n: _pi_from_claude(e) for n, e in source.items()
-                    if _defines(e) and (n not in have or (have[n] or {}).get(MIRROR_TAG))}
-            servers = {n: e for n, e in have.items() if not (e or {}).get(MIRROR_TAG) or n in want}
-            servers.update(want)
-            if servers == have:
-                continue
-            data["mcpServers"] = servers
-            if not servers and set(data) == {"mcpServers"} and not os.path.exists(path):
-                continue
-            if _write_if_changed(path, json.dumps(data, indent=2) + "\n"):
-                _exclude(repo, rel)
-                added = sorted(set(servers) - set(have))
-                gone = sorted(set(have) - set(servers))
-                print("%s: pi mirrors %s" % (_label(checkout), ", ".join(
-                    ["+" + n for n in added] + ["-" + n for n in gone]) or "updated"))
 
 
 # Fixed OAuth callback ports for pre-registered clients (mcp.json oauth.clientId): Claude Code
@@ -917,8 +537,7 @@ def _agy_entry(server):
 def merge_agy_mcp(live, servers):
     """~/.gemini/config/mcp_config.json: each enabled shared server set globally; entries whose
     effective transport/endpoint/clientId already match are left verbatim so user tweaks
-    (disabled, timeoutSeconds, tools, headers) survive. Disabled, wrong-host, and project-scoped
-    servers are omitted globally (project servers go into <repo>/.agents/mcp_config.json)."""
+    (disabled, timeoutSeconds, tools, headers) survive. Disabled and wrong-host servers are omitted."""
     current = {k: v for k, v in live.get("mcpServers", {}).items() if k not in RETIRED_MCP or k in servers}
     for name, server in servers.items():
         if server.get("enabled") is False:
@@ -930,17 +549,11 @@ def merge_agy_mcp(live, servers):
     return live if current == live.get("mcpServers", {}) else dict(live, mcpServers=current)
 
 
-# What Claude Code writes for a project it has not opened yet (`claude mcp add -s local`).
-_CLAUDE_PROJECT = {"allowedTools": [], "mcpContextUris": [], "mcpServers": {}, "enabledMcpjsonServers": [],
-                   "disabledMcpjsonServers": [], "hasTrustDialogAccepted": False}
-
-
-def merge_claude_mcp(live, servers, projects=None, mirrored=None):
+def merge_claude_mcp(live, servers):
     """~/.claude.json: each shared server set at user scope; an entry that already says the
     same thing is left exactly as Claude wrote it. Claude's own servers are untouched. A server
-    with "enabled": false is removed from user scope instead, and `projects` ({name: [repo]})
-    puts it at local scope in each of its repositories and takes it out of any other repository
-    whose local entry is that same server."""
+    with "enabled": false is removed from user scope instead. A project's local-scope copy of a
+    shared server (left by the old per-repo scoping) is removed when it says the same thing."""
     current = {k: v for k, v in live.get("mcpServers", {}).items() if k not in RETIRED_MCP or k in servers}
     for name, server in servers.items():
         if server.get("enabled") is False:
@@ -950,36 +563,16 @@ def merge_claude_mcp(live, servers, projects=None, mirrored=None):
             continue
         current[name] = _claude_entry(server)
     merged = live if current == live.get("mcpServers", {}) else dict(live, mcpServers=current)
-    # Retired servers leave Claude's project scopes too, not just user scope.
+    # Retired servers leave Claude's project scopes too, not just user scope; so do local copies
+    # of shared servers.
     for repo, entry in (live.get("projects") or {}).items():
-        stale = [k for k in (entry or {}).get("mcpServers") or {} if k in RETIRED_MCP and k not in servers]
+        have = (entry or {}).get("mcpServers") or {}
+        stale = [k for k, v in have.items()
+                 if (k in RETIRED_MCP and k not in servers)
+                 or (k in servers and isinstance(v, dict) and _spec(v) == _spec(servers[k]))]
         if stale:
-            kept = {k: v for k, v in entry["mcpServers"].items() if k not in stale}
+            kept = {k: v for k, v in have.items() if k not in stale}
             merged = dict(merged, projects=dict(merged.get("projects") or {}, **{repo: dict(entry, mcpServers=kept)}))
-    for name, repos in (projects or {}).items():
-        for repo in repos:
-            entry = (merged.get("projects") or {}).get(repo) or json.loads(json.dumps(_CLAUDE_PROJECT))
-            have = (entry.get("mcpServers") or {}).get(name)
-            if have is not None and _spec(have) == _spec(servers[name]):
-                continue
-            entry = dict(entry, mcpServers=dict(entry.get("mcpServers") or {}, **{name: _claude_entry(servers[name])}))
-            merged = dict(merged, projects=dict(merged.get("projects") or {}, **{repo: entry}))
-    for name, repos in (projects or {}).items():
-        for repo, entry in list((merged.get("projects") or {}).items()):
-            have = (entry.get("mcpServers") or {}).get(name)
-            if repo in repos or have is None or _spec(have) != _spec(servers[name]):
-                continue
-            entry = dict(entry, mcpServers={k: v for k, v in entry["mcpServers"].items() if k != name})
-            merged = dict(merged, projects=dict(merged["projects"], **{repo: entry}))
-    # `mirrored` ({repo: {name: entry}}, pi_servers_for_claude): servers a repo defines for pi only.
-    for repo, want in (mirrored or {}).items():
-        for name, server in want.items():
-            entry = (merged.get("projects") or {}).get(repo) or json.loads(json.dumps(_CLAUDE_PROJECT))
-            have = (entry.get("mcpServers") or {}).get(name)
-            if have is not None and _spec(have) == _spec(server) and have.get("headers") == server.get("headers"):
-                continue
-            entry = dict(entry, mcpServers=dict(entry.get("mcpServers") or {}, **{name: server}))
-            merged = dict(merged, projects=dict(merged.get("projects") or {}, **{repo: entry}))
     return merged
 
 
@@ -1028,47 +621,6 @@ def _pin(table, body):
         else:
             body.insert(1, line)
     return body
-
-
-def _set_toml_key(text, table, key, value):
-    """Set `key = value` in [table], adding the table at the end if it is missing."""
-    blocks, current = [], (None, [])
-    for line in text.splitlines():
-        match = _HEADER.match(line)
-        if match and not line.lstrip().startswith("#"):
-            blocks.append(current)
-            current = (match.group(1).strip(), [line])
-        else:
-            current[1].append(line)
-    blocks.append(current)
-    line = "%s = %s" % (key, value)
-    key_re = re.compile(r"^\s*%s\s*=" % re.escape(key))
-    out, found = [], False
-    for name, body in blocks:
-        if name == table:
-            found = True
-            hits = [i for i, l in enumerate(body) if key_re.match(l)]
-            if hits:
-                body[hits[0]] = line
-            else:
-                body.insert(1, line)
-        out.extend(body)
-    if not found:
-        if out and out[-1].strip():
-            out.append("")
-        out.extend(["[%s]" % table, line])
-    return "\n".join(out).strip("\n") + "\n"
-
-
-def trust_codex_projects(text, repos):
-    """Codex reads a repo's .codex/config.toml only for a trusted project, and trusting a
-    parent directory does not cover it. Trust each repo that a project server is enabled in,
-    unless the config already says something about it."""
-    for repo in repos:
-        table = 'projects.%s' % json.dumps(repo)
-        if not any((m := _HEADER.match(l)) and m.group(1).strip() == table for l in text.splitlines()):
-            text = _set_toml_key(text, table, "trust_level", '"trusted"')
-    return text
 
 
 def _toml_table(name, server):
