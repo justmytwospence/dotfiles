@@ -28,6 +28,12 @@ PREFERENCE_TYPES = {
     "Workspace.terminalFontName": str,
     "Workspace.terminalFontPointSize": float,
     "Workspace.terminalImproveTextContrast": bool,
+    "Workspace.terminalUseThemePalette": bool,
+    "Workspace.terminalUsesDisplayP3": bool,
+    "Workspace.lightUsesExtendedThemePalette": bool,
+    "Workspace.darkUsesExtendedThemePalette": bool,
+    "Workspace.terminalAllowsLigatures": bool,
+    "Workspace.terminalFontSmoothing": bool,
     "Workspace.usesStandardInactiveWindowPaneStyles": bool,
     "rex.agents.names-sessions": bool,
     "Workspace.showsProgramStatusInTabs": bool,
@@ -36,6 +42,8 @@ PREFERENCE_TYPES = {
     "Workspace.playsProgramActivitySounds": bool,
     ACTIVITY_PREFERENCE: dict,
 }
+# Seed-only: a live, nonblank selection (such as an imported Ghostty theme) wins.
+THEME_ID_KEYS = frozenset({"Workspace.darkThemeID", "Workspace.lightThemeID"})
 
 
 class SettingsError(Exception):
@@ -109,7 +117,12 @@ def _encode_activity_preferences(live_value, desired) -> bytes:
 def changed_preferences(live, desired):
     changed = {}
     for key, value in desired.items():
-        if key == ACTIVITY_PREFERENCE:
+        if key in THEME_ID_KEYS:
+            current = live.get(key)
+            if type(current) is str and current.strip():
+                continue
+            changed[key] = value
+        elif key == ACTIVITY_PREFERENCE:
             current = ({} if key not in live else _decode_activity_preferences(live[key]))
             if any(type(current.get(state, {}).get(flag)) is not bool
                    or current[state][flag] != expected

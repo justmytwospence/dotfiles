@@ -37,7 +37,13 @@ PREFERENCES = {
     "Workspace.inactivePaneFadeMode": "both",
     "Workspace.terminalFontName": "JetBrains Mono",
     "Workspace.terminalFontPointSize": 14.0,
-    "Workspace.terminalImproveTextContrast": True,
+    "Workspace.terminalImproveTextContrast": False,
+    "Workspace.terminalUseThemePalette": False,
+    "Workspace.terminalUsesDisplayP3": False,
+    "Workspace.lightUsesExtendedThemePalette": False,
+    "Workspace.darkUsesExtendedThemePalette": False,
+    "Workspace.terminalAllowsLigatures": True,
+    "Workspace.terminalFontSmoothing": True,
     "Workspace.usesStandardInactiveWindowPaneStyles": True,
     "rex.agents.names-sessions": True,
 }
@@ -248,12 +254,63 @@ class Preferences(unittest.TestCase):
     def test_wrong_native_types_corrected_and_unmanaged_bytes_unchanged(self):
         self.fake.state.update(PREFERENCES)
         self.fake.state[ACTIVITY_KEY] = json.dumps(ACTIVITY).encode()
-        self.fake.state["Workspace.terminalImproveTextContrast"] = 1
+        self.fake.state["Workspace.terminalImproveTextContrast"] = 0
         before = self.fake.state["RexSync.servers"]
         self.assertEqual(self.invoke()[0], 0)
         writes = [call for call in self.fake.calls if call[1] == "write"]
-        self.assertEqual(writes, [["defaults", "write", r.DOMAIN, "Workspace.terminalImproveTextContrast", "-bool", "true"]])
+        self.assertEqual(writes, [["defaults", "write", r.DOMAIN, "Workspace.terminalImproveTextContrast", "-bool", "false"]])
         self.assertEqual(self.fake.state["RexSync.servers"], before)
+
+    def test_live_theme_ids_survive_apply_and_check(self):
+        self.fake.state.update(PREFERENCES)
+        self.fake.state[ACTIVITY_KEY] = json.dumps(ACTIVITY).encode()
+        self.fake.state["Workspace.lightThemeID"] = "custom-6F1C"
+        self.fake.state["Workspace.darkThemeID"] = "basalt-shore"
+        self.fake.state["Workspace.customThemes"] = b"\x00opaque\xff"
+        self.fake.state["Workspace.terminalAllowsLigatures"] = False
+        self.assertEqual(self.invoke(check=True)[0], 1)
+        code, out, err = self.invoke()
+        self.assertEqual((code, err), (0, ""))
+        writes = [call[3] for call in self.fake.calls if call[1] == "write"]
+        self.assertEqual(writes, ["Workspace.terminalAllowsLigatures"])
+        self.assertEqual(self.fake.state["Workspace.lightThemeID"], "custom-6F1C")
+        self.assertEqual(self.fake.state["Workspace.darkThemeID"], "basalt-shore")
+        self.assertEqual(self.fake.state["Workspace.customThemes"], b"\x00opaque\xff")
+        self.assertEqual(self.invoke(check=True), (0, "", ""))
+
+    def test_theme_ids_seed_independently(self):
+        for bad in (None, "", "   ", 1, True, b"id"):
+            with self.subTest(bad=bad):
+                self.fake = FakeDefaults()
+                self.enterContext(patch.object(r, "_run", side_effect=self.fake.run))
+                self.fake.state.update(PREFERENCES)
+                self.fake.state[ACTIVITY_KEY] = json.dumps(ACTIVITY).encode()
+                self.fake.state["Workspace.darkThemeID"] = "custom-dark-import"
+                if bad is None:
+                    del self.fake.state["Workspace.lightThemeID"]
+                else:
+                    self.fake.state["Workspace.lightThemeID"] = bad
+                self.assertEqual(self.invoke()[0], 0)
+                writes = [call[3:] for call in self.fake.calls if call[1] == "write"]
+                self.assertEqual(writes, [["Workspace.lightThemeID", "-string", "terracotta-noon"]])
+                self.assertEqual(self.fake.state["Workspace.darkThemeID"], "custom-dark-import")
+                self.assertEqual(self.invoke(check=True), (0, "", ""))
+
+    def test_terminal_color_and_font_flags_are_boolean(self):
+        keys = ("Workspace.terminalUseThemePalette", "Workspace.terminalUsesDisplayP3",
+                "Workspace.lightUsesExtendedThemePalette", "Workspace.darkUsesExtendedThemePalette",
+                "Workspace.terminalAllowsLigatures", "Workspace.terminalFontSmoothing")
+        for key in keys:
+            with self.subTest(key=key):
+                self.fake.calls.clear()
+                self.manifest({"rex": {"preferences": {key: int(PREFERENCES[key])}}})
+                self.assertEqual(self.invoke()[0], 2)
+                self.assertEqual(self.fake.calls, [])
+                self.manifest({"rex": {"preferences": {key: PREFERENCES[key]}}})
+                self.fake.state[key] = not PREFERENCES[key]
+                self.assertEqual(self.invoke()[0], 0)
+                self.assertIs(self.fake.state[key], PREFERENCES[key])
+                self.assertEqual(self.invoke(), (0, "", ""))
 
     def test_partial_failure_retry_and_ignored_write(self):
         self.fake.fail_at = 3

@@ -39,16 +39,72 @@ needs linger enabled (`loginctl enable-linger spencer`) for the service to survi
 
 ## Appearance
 
-Rex is configured for theme-tinted Glass, with glass enabled for terminal panes.
-Check **Settings → Interface → Appearance** for Glass, Tint with theme and Use glass
-for panes. This native material is not a numeric copy of Ghostty's 88% opacity and
-blur 20; the visible result depends on Rex refreshing its preferences.
+Rex is set up to look like Ghostty (`home/dot_config/ghostty/config` and its
+`themes/custom-{light,dark}`, which stay the only palette sources). Rex is configured for
+theme-tinted Glass, with glass enabled for terminal panes. Check **Settings → Interface →
+Appearance** for Glass, Tint with theme and Use glass for panes. This native material is
+not a numeric copy of Ghostty's `background-opacity = 0.86` and `background-blur = 18`; Rex
+1.0.1 offers no regular-window transparency or blur action, so compare on the same backdrop.
 
-## Typography
+### Themes
 
-Rex uses JetBrains Mono at 14 pt with improved text contrast, matching Ghostty's font
-family and base size. Rendering weight can still differ; per-pane manual zoom can also
-change the apparent size. Check **Settings → Terminal → Typography** when comparing.
+The two Ghostty palettes are imported once per Mac with Rex's native Ghostty import
+([Mac actions](https://www.superlogical.com/rex/docs/reference/mac-actions)), keeping the
+system light/dark switch:
+
+```sh
+rd() { rex --autostart=false -C mac-pro do "$@"; }   # the app's label from `rex client ls`
+rd client.theme.import path="$HOME/.config/ghostty/themes/custom-light"
+rd client.theme.import path="$HOME/.config/ghostty/themes/custom-dark"
+rd client.setting.interface.appearance.scheme value=auto
+```
+
+Import each file once (a repeat import can duplicate the entry), then check **Settings →
+Themes** that the light and dark slots select the imported entries. An import is a
+snapshot: after editing a Ghostty palette, import it again and reselect it. Generated
+theme IDs are local to a Mac and are never put in Git.
+
+`Workspace.lightThemeID` and `Workspace.darkThemeID` in `home/.chezmoidata/rex.json` are
+seed-only: the helper writes them only when the live value is missing, blank or not a
+string, so a selected import survives every apply. The built-in IDs there are the
+fallback for a fresh Mac before the import.
+
+## Typography and color
+
+Rex uses JetBrains Mono at 14 pt, Regular, with native bold and italic, ligatures and font
+smoothing ([Mac settings](https://www.superlogical.com/rex/docs/reference/mac-settings)).
+Ghostty's `font-thicken = true` makes strokes heavier and has no exact Rex equivalent
+([Ghostty config](https://ghostty.org/docs/config/reference)); if Regular looks visibly
+thinner side by side, try a heavier **Font style** locally and keep it only when closer
+without clipping. Managed color flags keep program colors as Ghostty does: Improve text
+contrast, Force theme palette for text and Display P3 are off (Ghostty uses sRGB and a
+`minimum-contrast` of only 1.1), and both themes use xterm's standard 16–255 palette.
+
+Settings that are set once per Mac (not managed, so a local tweak survives):
+
+```sh
+for s in terminal.colors.bold_bright=off terminal.advanced_fonts.bold_italic=both \
+  interface.pane_padding.horizontal=8 interface.pane_padding.vertical=4 \
+  terminal.cursor.style=block terminal.cursor.blink=off terminal.cursor.force=false; do
+  rd client.setting."${s%%=*}" value="${s#*=}"
+done
+rd client.setting.terminal.typography.line_height reset=true
+rd client.font.reset
+```
+
+Check character spacing is at its default in **Settings → Terminal → Typography**, and
+that inactive pane content is close to Ghostty's `unfocused-split-opacity = 0.85`.
+Per-pane zoom changes the apparent size; compare fresh, unzoomed panes. A quick test in
+both apps:
+
+```sh
+for i in {0..15}; do printf '\033[38;5;%sm%3s Aa0OIl1 \033[0m' "$i" "$i"; done
+printf '\n\033[1mBold\033[0m \033[3mItalic\033[0m != -> => ┌─┐\n'
+```
+
+Expected source colors (background, text): light `#fbf3db`, `#53676d`; dark `#1d1f21`, `#c5c8c6`
+(compare against the theme files, not translucent screenshot pixels). To roll back,
+reselect the previous themes and settings in Rex and revert the managed commit.
 
 ## Notifications
 
@@ -180,7 +236,8 @@ named after the session's label (`rex:<label>`); `pifi clients bind rex:<label> 
 Chezmoi owns the shared Lua bindings, the Mac CLI host declaration, the SSH tunnel and
 launchd definition, the NUC service and pinned Linux binary. `home/.chezmoidata/rex.json`
 contains the connection settings and the explicit Mac preference allowlist; the helper
-writes only those typed keys, preserving other preferences. Preference changes take effect
+writes only those typed keys, preserving other preferences, and only seeds the theme IDs
+(see Themes): imported custom themes and their selection stay local. Preference changes take effect
 on Rex's normal refresh or next launch. Identities, GUI host records, sessions, credentials
 and app runtime state stay local and must not be captured in Git.
 

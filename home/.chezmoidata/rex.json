@@ -1,5 +1,5 @@
 {
-  "_comment": "Rex transport and curated Mac preferences. Linux binary pin: linux.json. Session state, GUI host identities, updater settings and credentials remain machine-local.",
+  "_comment": "Rex transport and curated Mac preferences. Linux binary pin: linux.json. Session state, GUI host identities, updater settings and credentials remain machine-local. Theme IDs are seed-only: a live nonblank selection (such as an imported Ghostty theme) is kept.",
   "rex": {
     "nuc": {
       "uid": 1000,
@@ -19,7 +19,13 @@
       "Workspace.inactivePaneFadeMode": "both",
       "Workspace.terminalFontName": "JetBrains Mono",
       "Workspace.terminalFontPointSize": 14.0,
-      "Workspace.terminalImproveTextContrast": true,
+      "Workspace.terminalImproveTextContrast": false,
+      "Workspace.terminalUseThemePalette": false,
+      "Workspace.terminalUsesDisplayP3": false,
+      "Workspace.lightUsesExtendedThemePalette": false,
+      "Workspace.darkUsesExtendedThemePalette": false,
+      "Workspace.terminalAllowsLigatures": true,
+      "Workspace.terminalFontSmoothing": true,
       "Workspace.usesStandardInactiveWindowPaneStyles": true,
       "rex.agents.names-sessions": true,
       "Workspace.showsProgramStatusInTabs": true,
