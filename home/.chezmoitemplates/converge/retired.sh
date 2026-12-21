@@ -27,6 +27,16 @@ fi
 
 {{- if hasPrefix "mac-" .host }}
 {{ includeTemplate ".chezmoitemplates/converge/mac-uv-verify.sh" . }}
+# 2026-12-21: retire removed desktop apps. Keep user data, including wallets.
+if command -v brew >/dev/null 2>&1; then
+    for cask in anki cmux microsoft-teams obsidian pocket-casts positron sparrow zed; do
+        if brew list --cask "$cask" >/dev/null 2>&1; then
+            brew uninstall --cask "$cask" >/dev/null || return 1
+            gone "$cask (brew cask)"
+        fi
+    done
+fi
+
 # 2026-12-13: HerdrMenu is retired, not Herdr itself. Preserve the bundle until
 # its SMAppService login item is disabled, so macOS can unregister it properly.
 herdr_menu_app="$HOME/Applications/HerdrMenu.app"
