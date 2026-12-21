@@ -130,7 +130,8 @@
       "description": "Hardcover book tracking: search books, read and edit the library, reading statuses, lists and reviews.",
       "oauth": {
         "clientId": "hardcover-mcp",
-        "callbackPort": 8765
+        "callbackPort": 8765,
+        "authServerMetadataUrl": "https://authelia.spencerboucher.com/.well-known/oauth-authorization-server"
       }
     },
     "minuspod": {
