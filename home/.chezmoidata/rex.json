@@ -27,7 +27,7 @@
       "Workspace.terminalAllowsLigatures": true,
       "Workspace.terminalFontSmoothing": true,
       "Workspace.usesStandardInactiveWindowPaneStyles": true,
-      "rex.agents.names-sessions": true,
+      "rex.agents.names-sessions": false,
       "Workspace.showsProgramStatusInTabs": true,
       "Workspace.showsProgramActivityNotifications": true,
       "Workspace.showsProgramActivityDockBadge": true,

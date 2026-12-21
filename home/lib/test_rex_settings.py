@@ -45,7 +45,7 @@ PREFERENCES = {
     "Workspace.terminalAllowsLigatures": True,
     "Workspace.terminalFontSmoothing": True,
     "Workspace.usesStandardInactiveWindowPaneStyles": True,
-    "rex.agents.names-sessions": True,
+    "rex.agents.names-sessions": False,
 }
 
 

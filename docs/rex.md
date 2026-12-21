@@ -147,7 +147,7 @@ Herdr spaces correspond to Rex sessions; tabs and panes remain tabs and panes.
 
 | Key after prefix | Action |
 | --- | --- |
-| `c` / `,` / `&` | New / rename / close session |
+| `c` / `,` / `&` | New project session (below) / rename / close session |
 | `s` or `f` / `w` | Go to Anything / session switcher |
 | `n` / `p` | Next / previous session |
 | `j` or `Ctrl+J` / `k` or `Ctrl+K` | Next / previous sidebar tab |
@@ -220,6 +220,32 @@ Herdr-specific notification jump, worktree creation, file viewer, undo, copy mod
 last-pane, detach, help and numbered session selection remain
 unmapped rather than being assigned unrelated actions. Remote sessions need the
 same managed Rex config on the server where they run.
+
+## Project sessions
+
+`Ctrl+B` then `c` runs **New Project Session**, a custom action in `init.lua`
+([custom actions](https://www.superlogical.com/rex/docs/customize/actions),
+[custom UI](https://www.superlogical.com/rex/docs/customize/custom-ui),
+[Lua API](https://www.superlogical.com/rex/docs/reference/lua)). It lists `~/Projects` in the
+command palette, plus **Other directory…** for a typed absolute or `~/` path, and creates the
+session in one `session.create` call with its label already set and a shell in that
+directory, then selects it. The label is the Git checkout's root folder name (a worktree's
+own folder, such as `.worktrees/<branch>`'s branch slug), or the folder's own name outside
+Git; the shell still starts in the folder picked. A label that is taken gets ` (2)`, ` (3)`
+and so on, so `c` always makes a new session; `w` switches to an existing one.
+
+Nothing renames a session afterwards: changing directory leaves the label alone, and a name
+given with `Ctrl+B` then `,` stays. **Let agents name sessions** is off
+(`rex.agents.names-sessions` in `home/.chezmoidata/rex.json`) so a Pi task title does not
+replace the project name; tab titles still follow the program.
+
+The list and the Git lookup run on the focused session's host (`rex.exec.session`), so from
+a NUC session the picker shows the NUC's `~/Projects` and creates the session there. Where
+that call is unavailable, the action only serves sessions on the Mac's own server and says
+so otherwise. Rex's stock **New Session** (sidebar `+`, the palette) has no label hook and
+still picks a name such as `quiet-meadow`; rename those with `,`. PiFi identifies a Rex
+session by its label (`rex:<label>`, below), so a project-named session keeps a readable
+client name.
 
 ## PiFi
 

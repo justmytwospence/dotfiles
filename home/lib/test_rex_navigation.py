@@ -1,5 +1,6 @@
 """Behavioral tests for the actual Rex navigation actions, with no live server."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -616,6 +617,235 @@ expect('next_attention','a',nil)
         self.run_lua(r'''
 host('local','h','s',{pane('a','working'),pane('b','blocked')})
 expect('next_attention','a','b')
+''')
+
+
+# Project sessions: a fake Rex whose commands are the action's real Python programs,
+# run against a fixture home (P.home, set before each body).
+PROJECT_HARNESS = r'''
+local P = {sessions={}, creates={}, queued={}, picks={}, inputs={}, execs={}, calls={}, fail={},
+  target_host='h-local', local_host='h-local'}
+local function run_real(argv, field)
+  local r = vim.system(argv, {env={HOME=P.home}, text=true}):wait()
+  return {code=r.code, [field]=r.stdout}
+end
+local function session_exec(argv, opts)
+  P.execs[#P.execs+1] = {argv=argv, opts=opts}
+  local f = P.fail.exec
+  if f == 'transport' then return nil, 'no session' end
+  if f == 'timeout' then return {timed_out=true, code=-1, output=''} end
+  if f == 'truncated' then return {truncated=true, code=0, output='{'} end
+  if f == 'exit' then return {code=1, output='boom'} end
+  if f == 'json' then return {code=0, output='not json'} end
+  local r = run_real(argv, 'output')
+  r.output = 'motd line\r\n' .. r.output:gsub('\n', '\r\n')
+  return r
+end
+rex.exec = setmetatable({session=session_exec}, {__call=function() error('local exec used') end})
+local function use_local_exec()
+  rex.exec = function(argv, opts)
+    if argv[1] == navigation_cli then
+      assert(argv[#argv] == 'server.status' and opts.env.REX_SESSION == false)
+      return {code=0, stdout=vim.json.encode({host_id=P.local_host})}
+    end
+    P.execs[#P.execs+1] = {argv=argv, opts=opts, local_exec=true}
+    return run_real(argv, 'stdout')
+  end
+end
+rex.call = function(method, args)
+  P.calls[#P.calls+1] = method
+  if method == 'server.status' then return {host_id=P.target_host} end
+  if method == 'session.list' then
+    if P.fail.list then return nil, 'list down' end
+    local out = {}
+    for _, label in ipairs(P.sessions) do out[#out+1] = {session_id='id-'..label, label=label} end
+    return {sessions=out}
+  end
+  if method == 'session.create' then
+    P.creates[#P.creates+1] = vim.deepcopy(args)
+    if P.fail.create then return nil, 'create down' end
+    return {session_id='new-'..#P.creates, initial_windows={{window_id='win-'..#P.creates, block_ids={'b'}}}}
+  end
+  error('unexpected call ' .. method)
+end
+rex.client.queue = function(name, args)
+  if P.fail.queue then error('queue down') end
+  P.queued[#P.queued+1] = {name=name, args=args}
+end
+rex.ui = {
+  pick=function(opts) P.picks[#P.picks+1] = opts; return P.answer_pick(opts) end,
+  input=function(opts) P.inputs[#P.inputs+1] = opts; return P.answer_input(opts) end,
+}
+local function project(choice, typed)
+  P.answer_pick = function() if type(choice) == 'table' then return nil, choice[1] end; return choice end
+  P.answer_input = function() if type(typed) == 'table' then return nil, typed[1] end; return typed end
+  return actions.new_project_session.run({client_id='client-1', session_id='s', block_id='blk'}, {})
+end
+local function reset()
+  P.creates, P.queued, P.picks, P.inputs, P.execs, P.calls, P.fail = {}, {}, {}, {}, {}, {}, {}
+end
+local function created(label, cwd)
+  local c = assert(P.creates[#P.creates])
+  assert(c.label == label, vim.inspect(c))
+  local block = c.initial_windows[1].layout.block
+  assert(block.flavor == 'com.superlogical.terminal.shell' and block.options.cwd == cwd, vim.inspect(c))
+end
+local function item_ids()
+  local ids = {}
+  for _, item in ipairs(P.picks[#P.picks].items) do ids[#ids+1] = item.id end
+  return ids
+end
+'''
+
+
+@unittest.skipUnless(shutil.which('nvim') and shutil.which('chezmoi') and shutil.which('python3'),
+                     'chezmoi, Neovim and python3 are required for Rex Lua behavioral tests')
+class RexProjectSessions(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='rex projects ')
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(os.path.realpath(tmp.name)) / 'home'
+        self.projects = self.home / 'Projects'
+
+    def git(self, *args, cwd):
+        subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True,
+                       env={**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'})
+
+    def fixture(self):
+        alpha = self.projects / 'alpha'
+        (alpha / 'sub' / 'deeper').mkdir(parents=True)
+        self.git('init', '-q', cwd=alpha)
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init',
+                 cwd=alpha)
+        self.git('worktree', 'add', '-q', '-b', 'feat', str(alpha / '.worktrees' / 'feat'), cwd=alpha)
+        for name in ('beta space', 'émoji-ü', 'x;$(touch pwned)', '.hidden', 'Zeta', 'bad\x01name', ' lead',
+                     'a' * 129):
+            (self.projects / name).mkdir()
+        (self.projects / 'file.txt').write_text('')
+
+    def run_project(self, body):
+        prefix = 'P.home = ' + json.dumps(str(self.home), ensure_ascii=False) + '\n'
+        RexNavigation.run_lua(self, PROJECT_HARNESS + prefix + body)
+
+    def test_project_session_creation(self):
+        self.fixture()
+        self.run_project(r'''
+assert(bindings['ctrl+b>c'] == 'new_project_session')
+local a = actions.new_project_session
+assert(a.title == 'New Project Session' and a.category == 'Sessions')
+local result = project(P.home .. '/Projects/alpha')
+created('alpha', P.home .. '/Projects/alpha')
+assert(#P.creates == 1 and result.label == 'alpha' and result.session_id == 'new-1')
+assert(P.picks[1].title == 'New Project Session')
+local proj = P.home .. '/Projects/'
+local want = {proj..' lead', proj..string.rep('a', 129), proj..'alpha', proj..'bad\1name', proj..'beta space',
+  proj..'x;$(touch pwned)', proj..'Zeta', proj..'émoji-ü', 'other'}
+assert(vim.deep_equal(item_ids(), want), vim.inspect(item_ids()))
+local last = P.picks[1].items[#P.picks[1].items]
+assert(last.title == 'Other directory…' and P.picks[1].items[3].title == 'alpha')
+assert(P.picks[1].items[3].subtitle == proj..'alpha')
+assert(vim.deep_equal(P.queued, {{name='session.select', args={session_id='new-1', window_id='win-1'}}}))
+assert(P.execs[1].opts.block == 'blk' and P.execs[1].argv[1] == 'python3')
+reset()
+project('other', '~/Projects/alpha/sub/deeper')
+assert(P.inputs[1].title == 'Project directory' and P.inputs[1].value == P.home .. '/')
+created('alpha', P.home .. '/Projects/alpha/sub/deeper')
+assert(#P.creates == 1 and #P.queued == 1)
+''')
+        self.assertFalse((self.projects / 'pwned').exists())
+
+    def test_project_session_paths(self):
+        self.run_project(r'''
+project({'cancelled'})
+assert(vim.deep_equal(item_ids(), {'other'}), vim.inspect(item_ids()))
+assert(#P.creates == 0)
+''')
+        self.fixture()
+        self.run_project(r'''
+local proj = P.home .. '/Projects/'
+for _, case in ipairs({
+  {proj..'beta space', 'beta space'}, {proj..'émoji-ü', 'émoji-ü'},
+  {proj..'x;$(touch pwned)', 'x;$(touch pwned)'}, {proj..'Zeta', 'Zeta'},
+  {proj..'alpha/.worktrees/feat', 'feat'}, {proj..'alpha/.worktrees/feat/', 'feat'},
+}) do
+  reset()
+  project('other', case[1])
+  created(case[2], (case[1]:gsub('/$', '')))
+end
+for _, case in ipairs({
+  {proj..'missing', 'not an accessible directory'}, {proj..'file.txt', 'not an accessible directory'},
+  {'Projects/alpha', 'absolute path'}, {proj..'bad\1name', 'control character'},
+  {proj..' lead', 'starts or ends with a space'}, {proj..string.rep('a', 129), 'longer than 128'},
+}) do
+  reset()
+  fails(function() project('other', case[1]) end, case[2])
+  assert(#P.creates == 0 and #P.queued == 0)
+end
+''')
+        self.assertFalse((self.projects / 'pwned').exists())
+
+    def test_project_session_collisions(self):
+        self.fixture()
+        self.run_project(r'''
+P.sessions = {'alpha', 'alpha (2)', 'beta space'}
+project(P.home .. '/Projects/alpha')
+created('alpha (3)', P.home .. '/Projects/alpha')
+assert(vim.deep_equal(P.calls, {'session.list', 'session.create'}), vim.inspect(P.calls))
+reset()
+P.sessions = {'alpha'}
+project(P.home .. '/Projects/alpha')
+created('alpha (2)', P.home .. '/Projects/alpha')
+reset()
+P.sessions = {'Alpha'}
+project(P.home .. '/Projects/alpha')
+created('alpha', P.home .. '/Projects/alpha')
+''')
+
+    def test_project_session_failures(self):
+        self.fixture()
+        self.run_project(r'''
+local alpha = P.home .. '/Projects/alpha'
+for _, answer in ipairs({{'cancelled'}, {'timeout'}}) do
+  reset()
+  assert(project(answer) == nil)
+  assert(#P.execs == 1 and #P.creates == 0 and #P.queued == 0)
+  reset()
+  assert(project('other', answer) == nil)
+  assert(#P.execs == 1 and #P.creates == 0)
+end
+reset()
+fails(function() project({'failed'}) end, 'no answer from the palette (failed)')
+reset()
+fails(function() actions.new_project_session.run({session_id='s'}, {}) end, 'needs an attached Rex app')
+assert(#P.execs == 0)
+for _, f in ipairs({{'transport', 'did not run'}, {'timeout', 'timed out'}, {'truncated', 'truncated'},
+                    {'exit', 'exit 1'}, {'json', 'invalid reply'}}) do
+  reset(); P.fail.exec = f[1]
+  fails(function() project(alpha) end, f[2])
+  assert(#P.picks == 0 and #P.creates == 0)
+end
+reset(); P.fail.list = true
+fails(function() project(alpha) end, 'listing sessions failed')
+assert(#P.creates == 0)
+reset(); P.fail.create = true
+fails(function() project(alpha) end, 'creating alpha failed')
+assert(#P.creates == 1 and #P.queued == 0)
+reset(); P.fail.queue = true
+fails(function() project(alpha) end, 'Created alpha; select it with Ctrl+B then W')
+assert(#P.creates == 1)
+''')
+
+    def test_project_session_local_fallback(self):
+        self.fixture()
+        self.run_project(r'''
+use_local_exec()
+project(P.home .. '/Projects/alpha')
+created('alpha', P.home .. '/Projects/alpha')
+assert(P.execs[1].local_exec)
+reset()
+P.target_host = 'h-nuc'
+fails(function() project(P.home .. '/Projects/alpha') end, "cannot run commands on the session's host")
+assert(#P.execs == 0 and #P.picks == 0 and #P.creates == 0)
 ''')
 
 

@@ -40,7 +40,7 @@ rex.bind("resize/escape", "client.mode.exit")
 rex.bind("ctrl+b>shift+s", "client.settings")
 rex.bind("ctrl+b>shift+r", "client.config.reload")
 rex.bind("ctrl+b>b", "client.sidebar.toggle")
-rex.bind("ctrl+b>c", "session.new")
+rex.bind("ctrl+b>c", "new_project_session")
 rex.bind("ctrl+b>shift+;", "client.palette.toggle")
 rex.bind("ctrl+b>s", "pane.go_to")
 rex.bind("ctrl+b>f", "pane.go_to")
@@ -296,6 +296,184 @@ rex.action{ name = "next_program", title = "Next Program by Priority", category 
   run = function(ctx) return navigation_action(ctx, false) end }
 rex.action{ name = "next_attention", title = "Next Attention Needed", category = "Navigation",
   run = function(ctx) return navigation_action(ctx, true) end }
+
+-- New Project Session: pick a project on the session's host and create a session that is
+-- named for it from the start (docs/rex.md "Project sessions"). Nothing is renamed later.
+do
+  -- Fixed programs; paths only ever travel as argv, never as code.
+  local list_projects = [==[
+import json, pathlib
+home = pathlib.Path.home()
+try:
+    found = [p for p in (home / "Projects").iterdir() if not p.name.startswith(".") and p.is_dir()]
+except FileNotFoundError:
+    found = []
+found.sort(key=lambda p: (p.name.casefold(), p.name))
+print(json.dumps({"home": str(home), "paths": [str(p) for p in found[:1999]]}))
+]==]
+  local resolve_project = [==[
+import json, os, pathlib, subprocess, sys
+wanted, home = sys.argv[1], str(pathlib.Path.home())
+if wanted == "~" or wanted.startswith("~/"):
+    wanted = home + wanted[1:]
+def answer(**fields):
+    print(json.dumps(fields))
+    sys.exit(0)
+if not os.path.isabs(wanted):
+    answer(error="enter an absolute path or one starting with ~/")
+directory = os.path.realpath(wanted)
+if not os.path.isdir(directory) or not os.access(directory, os.R_OK | os.X_OK):
+    answer(error="not an accessible directory: " + wanted)
+git = subprocess.run(["git", "-C", directory, "rev-parse", "--show-toplevel"],
+                     capture_output=True, text=True)
+root = git.stdout[:-1] if git.returncode == 0 and git.stdout.endswith("\n") else ""
+answer(dir=directory, root=root or directory)
+]==]
+
+  local function project_error(message)
+    error("New Project Session: " .. tostring(message), 0)
+  end
+
+  local function decode_object(text)
+    local line
+    for candidate in tostring(text or ""):gmatch("[^\r\n]+") do line = candidate end
+    local ok, decoded = pcall(rex.json.decode, line or "")
+    if not ok or type(decoded) ~= "table" then project_error("invalid reply from python3") end
+    return decoded
+  end
+
+  -- Rex for Mac runs this file locally even when the session is on another host, so
+  -- commands run where the session is (rex.exec.session). Without it, only a session on
+  -- this machine's own server can be served.
+  local function session_exec()
+    local ok, run = pcall(function() return rex.exec.session end)
+    if ok and run ~= nil then return run end
+  end
+
+  local function local_host_matches()
+    local target = rex.call("server.status")
+    if type(target) ~= "table" or type(target.host_id) ~= "string" then return false end
+    if type(navigation_cli) ~= "string" or type(navigation_home_socket) ~= "string" then return false end
+    local result = rex.exec({navigation_cli, "--autostart=false", "-S", navigation_home_socket,
+      "--timeout", "2s", "api", "call", "server.status"}, {
+      timeout = 3,
+      env = {REX_SERVER = false, REX_SESSION = false, REX_BLOCK = false, REX_CLIENT = false},
+    })
+    if not result or result.timed_out or result.code ~= 0 then return false end
+    local ok, status = pcall(rex.json.decode, result.stdout)
+    return ok and type(status) == "table" and status.host_id == target.host_id
+  end
+
+  local function run_python(ctx, source, ...)
+    local argv = {"python3", "-c", source, ...}
+    local remote = session_exec()
+    local result, err, text
+    if remote then
+      result, err = remote(argv, {block = ctx.block_id, timeout = 5, max_bytes = 262144})
+      text = result and result.output
+    else
+      if not local_host_matches() then
+        project_error("this Rex cannot run commands on the session's host; open it from a session on this machine")
+      end
+      result, err = rex.exec(argv, {timeout = 5})
+      text = result and result.stdout
+    end
+    if not result then project_error("python3 did not run: " .. tostring(err)) end
+    if result.timed_out then project_error("python3 timed out") end
+    if result.truncated then project_error("python3 reply was truncated") end
+    if result.code ~= 0 then project_error("python3 failed (exit " .. tostring(result.code) .. ")") end
+    return decode_object(text)
+  end
+
+  local function basename(path)
+    return (tostring(path):gsub("/+$", ""):match("([^/]+)$"))
+  end
+
+  local function utf8_length(text)
+    local _, count = text:gsub("[^\128-\191]", "")
+    return count
+  end
+
+  local function check_label(label)
+    if type(label) ~= "string" or label == "" then project_error("the directory has no name") end
+    if label:find("%c") then project_error("the name contains a control character") end
+    if label:find("^%s") or label:find("%s$") then project_error("the name starts or ends with a space") end
+    if utf8_length(label) > 128 then project_error("the name is longer than 128 characters") end
+    return label
+  end
+
+  local function available_label(base, sessions)
+    local taken = {}
+    for _, s in ipairs(sessions) do
+      if type(s) == "table" and type(s.label) == "string" then taken[s.label] = true end
+    end
+    local label, n = base, 1
+    while taken[label] do
+      n = n + 1
+      label = base .. " (" .. n .. ")"
+    end
+    return check_label(label)
+  end
+
+  local function answered(value, why)
+    if value ~= nil then return value end
+    if why == "cancelled" or why == "timeout" then return nil end
+    project_error("no answer from the palette (" .. tostring(why) .. ")")
+  end
+
+  local function new_project_session(ctx)
+    if type(ctx) ~= "table" or type(ctx.client_id) ~= "string" or ctx.client_id == "" then
+      project_error("needs an attached Rex app")
+    end
+    local listing = run_python(ctx, list_projects)
+    if type(listing.home) ~= "string" or type(listing.paths) ~= "table" then
+      project_error("invalid project list")
+    end
+    local items = {}
+    for _, path in ipairs(listing.paths) do
+      if type(path) == "string" then
+        items[#items + 1] = {id = path, title = basename(path), subtitle = path}
+      end
+    end
+    items[#items + 1] = {id = "other", title = "Other directory…", subtitle = "Type a path"}
+    local choice = answered(rex.ui.pick{title = "New Project Session", items = items})
+    if choice == nil then return end
+    if choice == "other" then
+      choice = answered(rex.ui.input{title = "Project directory", value = listing.home .. "/"})
+      if choice == nil then return end
+    end
+    local project = run_python(ctx, resolve_project, choice)
+    if project.error then project_error(project.error) end
+    if type(project.dir) ~= "string" or type(project.root) ~= "string" then
+      project_error("invalid directory reply")
+    end
+    local base = check_label(basename(project.root))
+    local list, list_err = rex.call("session.list")
+    if type(list) ~= "table" then project_error("listing sessions failed: " .. tostring(list_err)) end
+    local sessions = list.sessions
+    if sessions == nil or sessions == rex.json.null then sessions = {} end
+    local label = available_label(base, sessions)
+    local created, create_err = rex.call("session.create", {
+      label = label,
+      initial_windows = { { layout = { block = {
+        flavor = "com.superlogical.terminal.shell", options = { cwd = project.dir },
+      } } } },
+    })
+    if type(created) ~= "table" or type(created.session_id) ~= "string" then
+      project_error("creating " .. label .. " failed: " .. tostring(create_err))
+    end
+    local window = type(created.initial_windows) == "table" and created.initial_windows[1]
+    local queued = window and type(window.window_id) == "string" and pcall(rex.client.queue, "session.select",
+      {session_id = created.session_id, window_id = window.window_id})
+    if not queued then
+      project_error("Created " .. label .. "; select it with Ctrl+B then W")
+    end
+    return {session_id = created.session_id, label = label}
+  end
+
+  rex.action{ name = "new_project_session", title = "New Project Session", category = "Sessions",
+    run = new_project_session }
+end
 
 -- Host-specific navigation endpoint
 {{ if hasPrefix "mac-" .host }}

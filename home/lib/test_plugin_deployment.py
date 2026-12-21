@@ -367,7 +367,7 @@ class Deployment(unittest.TestCase):
         def add(keys, action, **args):
             for key in keys.split():
                 expected["ctrl+b>" + key] = (action, args)
-        add("c", "session.new")
+        add("c", "new_project_session")
         add("shift+;", "client.palette.toggle")
         add("s f", "pane.go_to")
         add("w", "session.switch")
