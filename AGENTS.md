@@ -89,7 +89,7 @@ Provisioning is one chezmoi `run_onchange_` script per concern in `.chezmoiscrip
 | `55-macos-defaults`, `60-codexbar` (Macs) | defaults and CodexBar settings | their data changes |
 | `65-rex-server` (NUC), `66-rex-tunnel` (Macs), `67-rex-config`, `68-rex-preferences` (Macs) | Rex systemd unit and server, the NUC tunnel, Lua config, preferences | their own source files change |
 | `69-raycast-extensions` (Macs) | custom Raycast extensions built from their pinned revision (Shipshape's and PiFi's repos, `raycast/chezmoi` here) and imported with `ray develop` | `.chezmoidata/raycast.json`'s `customExtensions` or the committed `raycast/chezmoi` tree changes |
-| `70-tor-client`, `75-lid-sleep-sudoers`, `76-vpn-dns` (Macs) | Tor LaunchAgent; passwordless `pmset disablesleep`; Tailscale DNS off, `/etc/resolver` for `.lan` and the tailnet | their source files change |
+| `70-tor-client`, `75-lid-sleep-sudoers`, `76-vpn-dns` (Macs) | Tor LaunchAgent; passwordless `pmset disablesleep`; Tailscale DNS off, `/etc/resolver` for `.lan` and the tailnet, `nuc.lan` in `/etc/hosts` | their source files change |
 | `85-dotfiles-repo` | this checkout's Git settings | its text changes |
 
 ### Provisioning rules
@@ -100,6 +100,7 @@ Provisioning is one chezmoi `run_onchange_` script per concern in `.chezmoiscrip
 - A failed script exits 1 and chezmoi retries it on the next apply. Chezmoi stops at the first failure unless `--keep-going`, which `bin/land` and the NUC sync pass. Never swallow a failure to keep apply green.
 - Drift (something removed or changed by hand) is repaired with `bin/converge [name...]` on a Mac or the NUC, never by resetting chezmoi state. It reruns the scripts of the deploy checkout (clean `main`) with `DOTFILES_CONVERGE_MANUAL=1`.
 - Exact sets: pi npm packages, pi Git checkouts and herdr GitHub plugins follow their lists, so removing an entry removes it on every host at its next apply. Local installs (`local:` plugins) and checkouts with uncommitted or unpushed work stay.
+- `vpn-dns` owns one line of `/etc/hosts` on the Macs (`172.16.255.1 nuc.lan`, marked `# dotfiles: vpn-dns`), because macOS can keep a stale "no such name" for it while the Pi-hole answers. Adding it asks for the admin password once; `bin/converge vpn-dns` restores it. It never changes an existing `nuc.lan` line, so renumbering the NUC means changing the address in `converge/vpn-dns.sh` and removing the old line in `converge/retired.sh`.
 - Pins and lists live in `.chezmoidata/` or the managed inputs, not in script bodies.
 - No vestigial state. Removing or replacing anything else this repo installed or configured (a Homebrew package, a LaunchAgent or systemd unit, a managed file or a renamed target, a settings key, an MCP server, a skill) adds, in the same commit, a dated idempotent ensure-absent step to `converge/retired.sh` (or a `.chezmoiremove` entry for a plain target). Entries are never pruned: they cost nothing between changes, and a host away for months still runs them.
 - Test with `bin/test test_plugin_deployment` (all of them: `bin/test`): every host renders and passes `bash -n`, and sections are exercised with mocked commands. After a landing, `chezmoi status` is empty and a second apply prints nothing.

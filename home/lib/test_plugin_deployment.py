@@ -122,6 +122,90 @@ class Deployment(unittest.TestCase):
                     self.assertLess(script.index("run converge_mac_uv\n"), script.index("run converge_retired\n"))
                     self.assertLess(script.index("run converge_retired\n"), script.index("run converge_brew_bundle\n"))
 
+    HOSTS_LINE = b"172.16.255.1 nuc.lan # dotfiles: vpn-dns\n"
+
+    def vpn_dns(self, setup="", admin='/bin/sh -c "$1" vpn-dns "${@:2}"', lookup="ip_address: 172.16.255.1"):
+        """Run the section against a hosts file in the temporary folder. No real admin prompt, lookup or signal."""
+        self.configure("mac-pro")
+        script = self.render(self.script_path("vpn-dns"))
+        for real, fake in (("/etc/hosts", self.base / "hosts"), ("/etc/resolver", self.base / "resolver"),
+                           ("/usr/bin/killall", self.base / "killall")):
+            self.assertIn(real, script)
+            script = script.replace(real, str(fake))
+        killall = self.base / "killall"
+        killall.write_text('#!/bin/sh\necho "$@" >>"$0.log"\n')
+        killall.chmod(0o755)
+        mocks = """
+resolver_file() { :; }
+as_admin() { echo asked; %s; }
+dscacheutil() { echo '%s'; }
+sleep() { :; }
+tailscale() { return 1; }
+""" % (admin, lookup)
+        return self.run_script(
+            "set -u\n" + self.lib(script) + script[script.index("as_admin() {"):script.index("run converge_vpn_dns\n")]
+            + mocks + setup + '\nrun converge_vpn_dns\necho "failed=${failed[*]+${failed[*]}}"\n')
+
+    def test_nuc_lan_is_added_to_hosts_once(self):
+        hosts, log = self.base / "hosts", self.base / "killall.log"
+        for before in (b"127.0.0.1\tlocalhost\n", b"127.0.0.1 localhost", b"", b"# 10.0.0.1 nuc.lan\n1.2.3.4 other # nuc.lan\n"):
+            with self.subTest(before=before):
+                log.unlink(missing_ok=True)
+                hosts.write_bytes(before)
+                hosts.chmod(0o640)
+                inode = hosts.stat().st_ino
+                result = self.vpn_dns()
+                self.assertIn("asked\nfailed=\n", result.stdout, result.stderr)
+                gap = b"\n" if before and not before.endswith(b"\n") else b""
+                self.assertEqual(hosts.read_bytes(), before + gap + self.HOSTS_LINE)
+                self.assertEqual((hosts.stat().st_ino, hosts.stat().st_mode & 0o777), (inode, 0o640))
+                self.assertEqual(log.read_text(), "-HUP mDNSResponder\n")
+                self.assertEqual(self.vpn_dns().stdout, "failed=\n", "a second run asks nothing")
+
+    def test_an_existing_nuc_lan_line_is_left_alone(self):
+        hosts = self.base / "hosts"
+        for line in (b"172.16.255.1 nuc.lan\n", b"172.16.255.1\tbox NUC.Lan. # mine\n"):
+            hosts.write_bytes(line)
+            self.assertEqual(self.vpn_dns().stdout, "failed=\n")
+            self.assertEqual(hosts.read_bytes(), line)
+        for line in (b"10.0.0.9 nuc.lan\n", b"172.16.255.1 nuc.lan\n::1 other nuc.lan\n"):
+            hosts.write_bytes(line)
+            result = self.vpn_dns()
+            self.assertEqual(result.stdout, "failed=vpn_dns\n")
+            self.assertIn("conflicting nuc.lan entry", result.stderr)
+            self.assertEqual(hosts.read_bytes(), line)
+
+    def test_hosts_changes_and_failures_during_the_prompt(self):
+        hosts, log = self.base / "hosts", self.base / "killall.log"
+        run_it = '/bin/sh -c "$1" vpn-dns "${@:2}"'
+        for added, failed in ((b"172.16.255.1 nuc.lan\n", ""), (b"10.0.0.9 nuc.lan\n", "vpn_dns")):
+            hosts.write_bytes(b"")
+            result = self.vpn_dns(admin="echo '%s' >>\"$3\"; %s" % (added.decode().strip(), run_it))
+            self.assertIn("asked\nfailed=%s\n" % failed, result.stdout)
+            self.assertEqual(hosts.read_bytes(), added)
+        self.assertFalse(log.exists(), "nothing added, nothing refreshed")
+        hosts.write_bytes(b"")
+        self.assertIn("failed=vpn_dns", self.vpn_dns(admin="return 1").stdout)
+        self.assertEqual(hosts.read_bytes(), b"")
+        result = self.vpn_dns(lookup="")
+        self.assertIn("failed=vpn_dns", result.stdout)
+        self.assertIn("still does not resolve", result.stderr)
+        hosts.rename(self.base / "real")
+        hosts.symlink_to(self.base / "real")
+        before = hosts.read_bytes()
+        result = self.vpn_dns()
+        self.assertEqual(result.stdout, "failed=vpn_dns\n")
+        self.assertIn("not a regular file", result.stderr)
+        self.assertEqual(hosts.read_bytes(), before)
+
+    @unittest.skipUnless(os.path.exists("/usr/bin/osascript"), "macOS only")
+    def test_the_password_prompt_passes_arguments_intact(self):
+        self.configure("mac-pro")
+        script = self.render(self.script_path("vpn-dns")).replace(" with administrator privileges", "")
+        helper = script[script.index("as_admin() {"):script.index("resolver_file() {")]
+        result = self.run_script(helper + """as_admin 'printf "%s|" "$@"; echo '"'"'a "b" \\'"'" "it's" 'two  words' </dev/null\n""")
+        self.assertEqual(result.stdout, "it's|two  words|a \"b\" \\\n", result.stderr)
+
     def test_pifi_herdr_profiles_use_the_deployed_cli_without_replacing_local_settings(self):
         override = 'PIFI_CLI="$HOME/.local/bin/pifi-deployed-dev"\n'
         live = '# Local settings\nPIFI_CLI="node old.js"\nPIFI_VIEW="vo"\nPIFI_CLIENT_CONFIG="/local/client.json"\n'
