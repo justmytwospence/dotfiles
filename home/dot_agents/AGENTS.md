@@ -16,6 +16,11 @@
 - Whenever you send, reply to or draft email through the official Fastmail MCP, load the global `fastmail-mcp` skill first: replies must be sent from the address the thread was addressed to (my `*@spencerboucher.com` catch-all), never a default or Gmail sender.
 - In a fork of an upstream project (remotes `origin` = upstream, `fork` = mine), load the global `fork-patch-stack` skill before changing, rebasing, deploying or auditing it.
 
+## Disk space
+- On the desk Mac, aim to keep 300 GB free. Before a large fit, build, download or import, check free space and estimate peak use including scratch and final output. If it would leave less than 200 GB, flag it before starting and suggest a smaller run or specific cleanup.
+- Clean up as part of the task, not with a scheduled sweeper. Reuse existing simulators and caches. When done, remove large disposable artifacts you created, including build output and dependencies in temporary Pi plan spikes. Keep plans, source, results and anything still in use. Don't purge shared caches, other projects' files, simulator state or installed models without explicit direction.
+- For PyMC fits, budget for warmup and sampler statistics too. Retire a streaming store only after reopening the final trace and verifying the retained draws, labels and diagnostics against it. Preserve interrupted runs, mismatches, unique results and receipt-backed files. Fix recurring accumulation in the producing workflow.
+
 ## Git
 - Never use a staged-secret exception without explicit user direction for that finding.
 - Conventional commits, imperative and short: `type(scope): summary` with feat, fix, perf, refactor, docs, test, build, ci, chore, style (formatting only) or revert; about 60 characters, 72 at most. Add a body when the why is not obvious from the diff. One logical change per commit, its tests and docs included; a visual change is feat or fix, not style.
