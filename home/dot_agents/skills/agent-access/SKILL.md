@@ -28,8 +28,8 @@ context.
 - Never print a credential you read from a file or `.env` into the conversation; store it with `save:` instead, or `savefield:` for an API key (see below).
 - Reuse the agent Chrome's existing sign-in. To sign in, use
   `agent-shoulder login <id> <host> <harness>` first (see the `shoulder` skill for the
-  required announcement and the `signin` fallback). The Mac fills
-  the form after Touch ID. Never fetch a browser password or drive the Bitwarden extension.
+  required announcement and what to do when the site needs the user). The Mac with the browser
+  asks for Touch ID and fills the form. Never fetch a browser password or drive the Bitwarden extension.
 - Fetch a credential into context (`aac --domain ... --output json`) only when nothing else
   works. Tell the user first. Afterwards load the
   `scrub-credentials` skill and run `agent-scrub done` once the value is no longer needed.

@@ -97,7 +97,7 @@
       "hosts": ["nuc"],
       "command": "telebrowser",
       "args": ["mcp"],
-      "description": "NUC fallback browser: a Chromium for this project on the NUC with its own persistent profile, for unattended work or downloads that must land on the NUC; prefer agent-shoulder (shoulder skill) when the user can share a tab from a Mac. Pages, DOM, console, network, downloads; browser_handoff when a human must sign in. Load the telebrowser skill first. NUC only."
+      "description": "The NUC's browser for autonomous work that needs no Mac sign-in, and for downloads that must land on the NUC: a Chromium for this project with its own persistent profile. Pages, DOM, console, network, downloads; browser_handoff when a human must step in. Use agent-shoulder (shoulder skill) for the Mac's sign-ins or work the user watches. Load the telebrowser skill first. NUC only."
     },
     "chrome-live": {
       "hosts": ["mac-pro", "mac-air"],
@@ -111,9 +111,11 @@
         "--categoryEmulation=false",
         "--redactNetworkHeaders",
         "--no-usage-statistics",
-        "--no-performance-crux"
+        "--no-performance-crux",
+        "--headless",
+        "--viewport=1440x900"
       ],
-      "description": "A temporary, isolated Chrome on this Mac (its own throwaway profile, signed in to nothing; never the user's or a project's Chrome) for DevTools work: performance traces, Lighthouse, console and network of dev servers and public pages. Load the chrome-live skill first; for signed-in or project pages use agent-shoulder (shoulder skill). Macs only."
+      "description": "Headless, isolated Chrome for autonomous signed-out checks and DevTools on Macs. Load chrome-live; navigate the initial blank page. Use shoulder for sign-ins and watched work."
     },
     "ynab": {
       "type": "http",

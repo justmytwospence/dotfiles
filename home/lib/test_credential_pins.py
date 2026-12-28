@@ -60,6 +60,9 @@ class McpPins(unittest.TestCase):
                 # A temporary browser of its own, never the user's running Chrome (agent-shoulder
                 # drives the projects' Chromes).
                 self.assertIn("--isolated", chrome["args"])
+                # Autonomous work never raises a window: headless, with a desktop-sized first page.
+                for flag in ("--headless", "--viewport=1440x900", "--no-usage-statistics", "--no-performance-crux"):
+                    self.assertEqual(chrome["args"].count(flag), 1, flag)
                 for flag in chrome["args"]:
                     self.assertFalse(flag.startswith(("--autoConnect", "--auto-connect", "--experimentalIncludeAllPages",
                                                       "--browserUrl", "--browser-url", "--wsEndpoint", "--userDataDir")), flag)

@@ -128,7 +128,8 @@ const APPLE_LOGIN = { LOGIN_USER: "ada@example.com", LOGIN_PASS: SECRET, LOGIN_U
 const worker = (env, pin, cdp, extra = {}) => runWorker(env, pin, { connect: async () => cdp, timing: FAST, ...extra });
 const methods = (cdp) => cdp.calls.map((c) => c.method);
 const closed = (cdp) => methods(cdp).includes("Target.closeTarget");
-const activated = (cdp) => methods(cdp).includes("Target.activateTarget");
+const raised = (cdp) => methods(cdp).filter((m) => m === "Target.activateTarget").length;
+const activated = (cdp) => raised(cdp) > 0;
 const noSecretOutsideSteps = (cdp) => {
     for (const c of cdp.calls) {
         const isStep = c.method === "Runtime.callFunctionOn" && c.params.arguments[0].value === "step";
@@ -230,8 +231,9 @@ test("prepare opens a private tab, pins the first step and asks for exactly that
     assert.ok(deadline >= before + FAST.total && deadline <= Date.now() + FAST.total);
     assert.deepEqual(asked.request, REQUEST);
     assert.equal(methods(cdp)[0], "Target.createTarget");
-    assert.deepEqual(cdp.calls[0].params, { url: "about:blank", background: false });
+    assert.deepEqual(cdp.calls[0].params, { url: "about:blank", newWindow: true, background: true });
     assert.ok(!methods(cdp).includes("Target.getTargets"), "never lists other tabs");
+    assert.ok(!activated(cdp), "Touch ID alone: the window stays in the background");
     assert.ok(methods(cdp).includes("Target.detachFromTarget"));
     assert.ok(!closed(cdp), "a submitted tab stays for the worker to settle");
     assert.equal(cdp.steps.length, 0, "prepare fills nothing");
@@ -292,16 +294,17 @@ test("prepare declines anything but a supported first step and closes the tab", 
         assert.equal(status, expected, label);
         assert.equal(approved, expected === "submitted", label);
         assert.equal(closed(cdp), closes, label);
+        assert.equal(raised(cdp), expected === "manual_required" ? 1 : 0, label);
         assert.equal(cdp.steps.length, 0);
     }
     for (const refusal of ["not_approved", "origin_mismatch", "unavailable"]) {
         const cdp = fakeBrowser(PLAIN);
         assert.equal(await runPrepare(CTX, { connect: async () => cdp, approve: async () => refusal, timing: FAST }), refusal);
-        assert.ok(closed(cdp), refusal);
+        assert.ok(closed(cdp) && !activated(cdp), refusal);
     }
     const cdp = fakeBrowser(PLAIN);
     assert.equal(await runPrepare(CTX, { connect: async () => cdp, approve: async () => "bogus", timing: FAST }), "unknown");
-    assert.ok(!closed(cdp), "a worker that may have acted leaves the tab");
+    assert.ok(!closed(cdp) && !activated(cdp), "a worker that may have acted leaves the tab");
 });
 
 // --- worker -------------------------------------------------------------------------------------
@@ -317,7 +320,7 @@ test("worker fills the pinned document, closes a done tab and drops the login fr
         assert.equal(c.params.returnByValue, true);
     }
     noSecretOutsideSteps(cdp);
-    assert.ok(closed(cdp), "a page asking for nothing more is closed");
+    assert.ok(closed(cdp) && !activated(cdp), "a page asking for nothing more is closed, never shown");
 });
 
 test("worker follows identifier then password on a new page", async () => {
@@ -359,7 +362,8 @@ test("worker refuses a step in a cross-site frame or behind a cross-site action"
         assert.ok(status === "manual_required" || status === "origin_mismatch", status);
         assert.equal(cdp.steps.length, 1, "only the username was sent");
         assert.ok(!JSON.stringify(cdp.calls).includes(SECRET));
-        assert.ok(!closed(cdp) && activated(cdp));
+        assert.ok(!closed(cdp));
+        assert.equal(raised(cdp), status === "manual_required" ? 1 : 0, "a form that posts elsewhere is never shown");
     }
 });
 
@@ -372,7 +376,7 @@ test("worker stops with unknown when navigation leaves the site", async () => {
         const cdp = fakeBrowser(states);
         assert.equal(await worker({ ...LOGIN }, PINNED, cdp), "unknown");
         assert.equal(cdp.steps.length, 1, "nothing more is filled");
-        assert.ok(!closed(cdp) && activated(cdp));
+        assert.ok(!closed(cdp) && !activated(cdp), "a page off the site is never put in front of the user");
     }
 });
 
@@ -429,7 +433,7 @@ test("worker sends each step once and leaves anything unexpected to the user", a
         assert.equal(await worker({ ...LOGIN }, PINNED, cdp, { approveCode: async () => ((asked = true), "submitted") }), expected, JSON.stringify(states));
         assert.equal(cdp.steps.length, 1, JSON.stringify(states));
         assert.equal(asked, false);
-        assert.ok(!closed(cdp) && activated(cdp), "the tab stays in front for the user");
+        assert.ok(!closed(cdp) && raised(cdp) === 1, "the tab comes to the front for the user, once");
     }
 });
 
@@ -456,7 +460,7 @@ test("a one-time code comes from one more approval, filled by the code child its
         ["password", ["ada@example.com", SECRET, ""]],
         ["code", ["", "", TOTP]],
     ]);
-    assert.ok(closed(cdp));
+    assert.ok(closed(cdp) && !activated(cdp));
 });
 
 test("without a code (declined, no TOTP, no time) the tab stays for the user and it is submitted", async () => {
@@ -471,8 +475,14 @@ test("without a code (declined, no TOTP, no time) the tab stays for the user and
         assert.equal(await worker({ ...APPLE_LOGIN }, APPLE_PINNED, cdp, { approveCode }), "submitted", answer);
         assert.equal(asked, 1, "never asked twice");
         assert.equal(cdp.steps.length, 2);
-        assert.ok(!closed(cdp) && activated(cdp));
+        assert.ok(!closed(cdp) && raised(cdp) === 1);
     }
+    // ... unless the page no longer asks for that code.
+    const moved = structuredClone(APPLE);
+    const gone = fakeBrowser(moved);
+    const leave = async () => ((moved.code.main.url = "https://evil.com/code"), "unknown");
+    assert.equal(await worker({ ...APPLE_LOGIN }, APPLE_PINNED, gone, { approveCode: leave }), "submitted");
+    assert.ok(!closed(gone) && !activated(gone));
     // The code child with no usable TOTP fills nothing.
     for (const value of [undefined, "", "abc123", "12345"]) {
         const cdp = fakeBrowser({ ...APPLE, login: APPLE.code });
@@ -518,7 +528,7 @@ test("approval asks aac-touchid for one host's username, password and URI only",
     assert.equal(await approveWithTouchId(PINNED, REQUEST, fakeSpawn("submitted\n", 0, spawned)), "submitted");
     const { cmd, args, options, input } = spawned[0];
     assert.ok(cmd.endsWith("/.local/bin/aac-touchid"));
-    assert.deepEqual(args.slice(0, 8), ["run", "--agent", "pi · demo (NUC)", "--reason", "Sign in to example.com in project Chrome", "--timeout", "240", "--"]);
+    assert.deepEqual(args.slice(0, 8), ["run", "--agent", "NUC · pi · demo", "--reason", "Sign in to example.com in the shared agent Chrome", "--timeout", "240", "--"]);
     assert.deepEqual(args.slice(9), [HELPER, "worker"]);
     assert.ok(!args.includes("--remember") && !args.includes("--no-mask"));
     assert.deepEqual(Object.keys(options.env).sort(), ["HOME", "LOGIN_PASS", "LOGIN_URI", "LOGIN_USER", "PATH"]);
@@ -528,6 +538,10 @@ test("approval asks aac-touchid for one host's username, password and URI only",
     assert.equal(await approveWithTouchId(PINNED, REQUEST, fakeSpawn("", 4, spawned)), "not_approved");
     assert.equal(await approveWithTouchId(PINNED, REQUEST, fakeSpawn("", 2, spawned)), "unavailable");
     assert.equal(await approveWithTouchId(PINNED, REQUEST, fakeSpawn(`${SECRET} leaked\n`, 0, spawned)), "unavailable");
+    // aac-touchid shows 40 characters: a long name never hides that the NUC asked.
+    const long = { ...REQUEST, harness: "h".repeat(32), project: "project-" + "p".repeat(60) };
+    await approveWithTouchId(PINNED, long, fakeSpawn("", 4, spawned));
+    assert.ok(spawned.at(-1).args[2].startsWith("NUC · hhh"));
 });
 
 test("the code approval asks for that host's TOTP only and runs the code child", async () => {
@@ -536,7 +550,7 @@ test("the code approval asks for that host's TOTP only and runs the code child",
     assert.equal(await approveCodeWithTouchId(pin, REQUEST, 90, fakeSpawn("submitted\n", 0, spawned)), "submitted");
     const { cmd, args, options, input } = spawned[0];
     assert.ok(cmd.endsWith("/.local/bin/aac-touchid"));
-    assert.deepEqual(args.slice(0, 8), ["run", "--agent", "pi · demo (NUC)", "--reason", "Sign in to example.com in project Chrome", "--timeout", "90", "--"]);
+    assert.deepEqual(args.slice(0, 8), ["run", "--agent", "NUC · pi · demo", "--reason", "Sign in to example.com in the shared agent Chrome", "--timeout", "90", "--"]);
     assert.deepEqual(args.slice(9), [HELPER, "code"]);
     assert.ok(!args.includes("--remember"));
     assert.deepEqual(options.env, { HOME: options.env.HOME, PATH: options.env.PATH, LOGIN_TOTP: "bw://example.com#totp" });

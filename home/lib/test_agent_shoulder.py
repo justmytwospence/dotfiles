@@ -47,36 +47,60 @@ spec = importlib.util.spec_from_loader("agent_shoulder", importlib.machinery.Sou
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 for k, v in json.loads(sys.argv[2]).items():
     setattr(m, k, v)
-if os.environ.get("FAKE_NO_CHROME"):
-    m.ensure_chrome = lambda profile, project: (0, None)
 if os.environ.get("FAKE_OWNS"):  # the fake Chrome is a script, not the Chrome binary ps would show
     m.owns = lambda pid, profile: True
 sys.exit(m.main(sys.argv[3:]))
 """
 
+# `shoulder __serve DIR`: a private control socket (pick a tab, share it, quit) and, once shared, the
+# agent API on a port. The tabs are the fake Chrome's (its /fake/ endpoints), as shoulder's are Chrome's.
 FAKE_SHOULDER = r"""#!/usr/bin/env python3
-import http.server, json, os, signal, sys, threading
+import http.server, json, os, signal, socketserver, stat, sys, threading, time, urllib.parse, urllib.request
 log = os.environ["FAKE_LOG"]
+mode = os.environ.get("FAKE_SHARE_MODE")
 code = "fakecode1234"
 calls = {"state": 0}
+tabs = []  # {"id", "page", "opened_by"}
+now = {"tab": None}
 def note(**kw):
     with open(log, "a") as f:
         f.write(json.dumps(kw) + "\n")
-note(argv=sys.argv[1:], env={k: v for k, v in os.environ.items() if k.startswith("SHOULDER")})
-def chrome_tab(url):
-    # With FAKE_CDP, the fake Chrome stands in for real tabs: like shoulder, open one in the window
-    # Chrome used last.
-    if not os.environ.get("FAKE_CDP"):
-        return
-    import urllib.request
-    chrome_port = open(os.path.join(os.environ["SHOULDER_CHROME_DIR"], "DevToolsActivePort")).read().split()[0]
-    urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/json/new?%s" % (chrome_port, url), method="PUT")).read()
-class H(http.server.BaseHTTPRequestHandler):
+directory = sys.argv[2]
+config = os.path.join(directory, "config.json")
+note(argv=sys.argv[1:], env={k: v for k, v in os.environ.items() if k.startswith("SHOULDER")},
+     config=json.load(open(config)), modes=[stat.S_IMODE(os.stat(p).st_mode) for p in (directory, config)])
+if mode == "die":
+    sys.exit(3)
+if mode == "nosock":
+    time.sleep(60)
+def chrome(path, method="GET"):
+    port = open(os.path.join(os.environ["SHOULDER_CHROME_DIR"], "DevToolsActivePort")).read().split()[0]
+    try:
+        return json.loads(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s%s" % (port, path), method=method)).read())
+    except urllib.error.HTTPError:
+        return None
+def share(page, opened_by=None):
+    tabs.append({"id": "t%d" % (len(tabs) + 1), "page": page, "opened_by": opened_by})
+    now["tab"] = tabs[-1]
+def listing():
+    urls = {p["targetId"]: p["url"] for p in chrome("/fake/model")["pages"]}
+    tab_file = os.environ.get("FAKE_TAB_FILE")
+    out = []
+    for t in tabs:
+        if t["page"] in urls:
+            url = open(tab_file).read().strip() if tab_file and t["id"] == "t1" else urls[t["page"]]
+            out.append(dict({"id": t["id"], "url": url}, **({"current": True} if t is now["tab"] else {}),
+                            **({"opened_by": t["opened_by"]} if t["opened_by"] else {})))
+    return out
+class Quiet(http.server.BaseHTTPRequestHandler):
     def reply(self, status, body, kind="text/plain"):
         self.send_response(status); self.send_header("Content-Type", kind)
         if self.path.endswith("screenshot"):
             self.send_header("X-Shoulder-Note", "pixels for " + code)
         self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+class Agent(Quiet):
     def do_GET(self):
         if not self.path.startswith("/" + code + "/"):
             return self.reply(404, b"no")
@@ -85,37 +109,67 @@ class H(http.server.BaseHTTPRequestHandler):
             calls["state"] += 1
             note(state=calls["state"])
             shared = calls["state"] > int(os.environ.get("FAKE_UNSHARED") or 0)
-            tab_file = os.environ.get("FAKE_TAB_FILE")
-            url = open(tab_file).read().strip() if tab_file and os.path.exists(tab_file) else "about:blank"
-            body = {"shared": shared, "tabs": [{"id": "t1", "url": url, "current": True}] if shared else []}
-            return self.reply(200, json.dumps(body).encode(), "application/json")
+            return self.reply(200, json.dumps({"shared": shared, "tabs": listing() if shared else []}).encode(), "application/json")
         if rest == "screenshot":
             return self.reply(200, b"\xff\xd8jpeg", "image/jpeg")
         if rest == "page":
             return self.reply(200, ("see http://127.0.0.1:%d/%s/ and %s" % (port, code, code)).encode())
-        if rest.startswith("wait"):
-            return self.reply(200, rest.encode())
         return self.reply(400, ("bad request for %s" % code).encode())
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        note(post=self.path[len(code) + 2:], body=body.decode())
-        if self.path[len(code) + 2:].startswith("open"):
-            chrome_tab(body.decode())
-        self.reply(200, b"done " + body)
-    def log_message(self, *a):
-        pass
-srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        rest, _, query = self.path[len(code) + 2:].partition("?")
+        note(post=self.path[len(code) + 2:], body=body)
+        tab = dict(urllib.parse.parse_qsl(query)).get("tab")
+        t = next((t for t in tabs if t["id"] == tab), None) if tab else now["tab"]
+        if rest == "navigate":
+            chrome("/fake/navigate?page=%s&url=%s" % (t["page"], urllib.parse.quote(body, safe="")))
+        elif rest == "focus":
+            if os.environ.get("FAKE_FOCUS_FAILS"):
+                return self.reply(404, b"no tabs are shared now")
+            now["tab"] = t
+            chrome("/fake/activate?page=" + t["page"])
+        elif rest == "open":
+            share(chrome("/json/new?" + body, "PUT")["id"], "agent")
+        elif rest == "close":
+            if not t["opened_by"]:
+                return self.reply(403, b"the person's own tab")
+            chrome("/fake/close?page=" + t["page"])
+        self.reply(200, b"done " + body.encode())
+class Control(Quiet):
+    def do_POST(self):
+        path, _, query = self.path.partition("?")
+        q = dict(urllib.parse.parse_qsl(query))
+        note(ctl=path, query=q)
+        if path == "/ctl/browser":
+            if mode == "choose":
+                return self.reply(200, json.dumps({"choose": [{"id": "x", "title": "private " + code}]}).encode())
+            if mode == "refuse":
+                return self.reply(409, ("no such tab " + code).encode())
+            page = next((p["targetId"] for p in chrome("/fake/model")["pages"] if p["tab"] == q["pick"]), None)
+            if q["tabs"] != "pick" or q["dir"] != os.environ["SHOULDER_CHROME_DIR"] or not page:
+                return self.reply(409, b"that tab isn't one of the profile's tabs any more")
+            share(page)
+            return self.reply(200, json.dumps({"label": "Chrome", "tabs": listing()}).encode())
+        if path == "/ctl/share":
+            return self.reply(200, json.dumps({"paste": "curl -s http://127.0.0.1:%d/%s/" % (port, code)}).encode())
+        if path == "/ctl/quit":
+            self.reply(200, b"")
+            note(quit=True)
+            os._exit(0)
+class Unix(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    def get_request(self):
+        return super().get_request()[0], ("local", 0)
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Agent)
 port = srv.server_address[1]
 def term(*a):
     note(terminated=True)
     os._exit(0)
 signal.signal(signal.SIGTERM, term)
-chrome_tab("shoulder-tab")  # shoulder -tabs new opens its tab before it prints
-print("curl -s http://127.0.0.1:%d/%s/" % (port, code), flush=True)
 exit_after = float(os.environ.get("FAKE_EXIT_AFTER") or 0)
 if exit_after:
     threading.Timer(exit_after, lambda: (note(exited=True), os._exit(3))).start()
-srv.serve_forever()
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+Unix(os.path.join(directory, "sock"), Control).serve_forever()
 """
 
 # The login helper (node agent-shoulder-login.mjs prepare) stand-in: run as a script, it records
@@ -141,39 +195,53 @@ if os.environ.get("FAKE_CHROME_MODE") == "hang":
     time.sleep(60)
     sys.exit(0)
 path = "/devtools/browser/" + uuid.uuid4().hex
-# A browser model for the CDP calls agent-shoulder makes: windows of pages, the window used last.
-import base64, hashlib, threading
-model = {"pages": [], "last": 1, "next": 1, "lock": threading.Lock()}
+# A browser model for the CDP calls agent-shoulder makes: windows of pages (each the page target of a
+# tab target with another id), the window used last, and how often anything came to the front.
+import base64, hashlib, threading, urllib.parse
+model = {"pages": [], "last": None, "next": 1, "raised": 0}
+lock_model = threading.Lock()
 def add_page(url, window=None):
     model["next"] += 1
-    tid = "T%04d" % model["next"]
-    model["pages"].append({"targetId": tid, "type": "page", "url": url, "window": window or model["last"]})
-    return tid
-add_page("about:blank")
+    if model["last"] is None:
+        model["last"] = window or 1
+    p = {"targetId": "P%04d" % model["next"], "tab": "T%04d" % model["next"], "type": "page", "url": url,
+         "window": window or model["last"]}
+    model["pages"].append(p)
+    return p
+def raise_window(p):
+    model["last"] = p["window"]
+    model["raised"] += 1
+if "--no-startup-window" not in sys.argv:
+    add_page("about:blank")
 def cdp(method, params):
     pages = model["pages"]
-    find = lambda tid: next((p for p in pages if p["targetId"] == tid), None)
+    tid = params.get("targetId")
+    p = next((p for p in pages if tid in (p["targetId"], p["tab"])), None)
     if method == "Target.createTarget":
+        if os.environ.get("FAKE_NO_WINDOW"):
+            return None
         window = None
         if params.get("newWindow"):
             model["next"] += 1
-            window = model["last"] = model["next"]
-        return {"targetId": add_page(params.get("url", ""), window)}
-    if method == "Browser.getWindowForTarget":
-        p = find(params.get("targetId"))
-        return {"windowId": p["window"]} if p else None
+            window = model["next"]
+        p = add_page(params.get("url", ""), window)
+        if not params.get("background"):
+            raise_window(p)
+        return {"targetId": p["tab"] if params.get("forTab") else p["targetId"]}
     if method == "Target.getTargets":
-        return {"targetInfos": [{k: v for k, v in p.items() if k != "window"} for p in pages]}
+        return {"targetInfos": [{k: p[k] for k in ("targetId", "type", "url")} for p in pages]}
+    if p is None:
+        return None
+    if method == "Target.getTargetInfo":
+        return {"targetInfo": {"targetId": tid}}
+    if method == "Browser.getWindowForTarget":
+        return {"windowId": p["window"]}
     if method == "Target.activateTarget":
-        p = find(params.get("targetId"))
-        if p:
-            model["last"] = p["window"]
-        return {} if p else None
+        raise_window(p)
+        return {}
     if method == "Target.closeTarget":
-        p = find(params.get("targetId"))
-        if p:
-            pages.remove(p)
-        return {"success": True} if p else None
+        pages.remove(p)
+        return {"success": True}
     return None
 def ws_serve(handler):
     key = handler.headers["Sec-WebSocket-Key"]
@@ -196,7 +264,7 @@ def ws_serve(handler):
         if head[0] & 0x0F == 8:
             return
         msg = json.loads(data)
-        with model["lock"]:
+        with lock_model:
             result = cdp(msg["method"], msg.get("params") or {})
         with open(os.environ["FAKE_CHROME_LOG"] + ".cdp", "a") as f:
             f.write(json.dumps([msg["method"], msg.get("params") or {}]) + "\n")
@@ -206,29 +274,34 @@ def ws_serve(handler):
         handler.wfile.write(frame + out)
         handler.wfile.flush()
 class H(http.server.BaseHTTPRequestHandler):
+    def reply(self, data, status=200):
+        body = json.dumps(data).encode()
+        self.send_response(status); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
-        if self.headers.get("Upgrade", "").lower() == "websocket" and os.environ.get("FAKE_CDP"):
+        if self.headers.get("Upgrade", "").lower() == "websocket":
             self.close_connection = True
             return ws_serve(self)
-        if self.path == "/fake/pages":
-            with model["lock"]:
-                body = json.dumps(model["pages"]).encode()
-            self.send_response(200); self.end_headers(); self.wfile.write(body)
-            return
-        if self.path.startswith("/json/activate/"):
-            with open(os.environ["FAKE_CHROME_LOG"] + ".http", "a") as f:
-                f.write(json.dumps(["GET", self.path]) + "\n")
-            body = b"Target activated"
-        else:
-            body = json.dumps({"webSocketDebuggerUrl": "ws://127.0.0.1:%d%s" % (port, path)}).encode()
-        self.send_response(200); self.end_headers(); self.wfile.write(body)
+        if not self.path.startswith("/fake/"):
+            return self.reply({"webSocketDebuggerUrl": "ws://127.0.0.1:%d%s" % (port, path)})
+        # What shoulder does over its own connection, and what the tests look at.
+        verb, _, query = self.path[len("/fake/"):].partition("?")
+        q = dict(urllib.parse.parse_qsl(query))
+        with lock_model:
+            p = next((p for p in model["pages"] if p["targetId"] == q.get("page")), None)
+            if verb == "add":
+                p = add_page(q["url"], int(q["window"]))
+            elif verb == "navigate":
+                p["url"] = q["url"]
+            elif verb == "activate":
+                raise_window(p)
+            elif verb == "close":
+                model["pages"].remove(p)
+            self.reply(model)
     def do_PUT(self):
-        with open(os.environ["FAKE_CHROME_LOG"] + ".http", "a") as f:
-            f.write(json.dumps(["PUT", self.path]) + "\n")
-        with model["lock"]:
-            tid = add_page(self.path.partition("?")[2])
-        body = json.dumps({"id": "ABCDEF0123456789" if not os.environ.get("FAKE_CDP") else tid + "ABCD", "type": "page"}).encode()
-        self.send_response(200); self.end_headers(); self.wfile.write(body)
+        with lock_model:
+            p = add_page(self.path.partition("?")[2])
+            raise_window(p)
+        self.reply({"id": p["targetId"], "type": "page"})
     def log_message(self, *a):
         pass
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -281,9 +354,40 @@ class Base(unittest.TestCase):
             (self.base / name).write_text(body)
             (self.base / name).chmod(0o755)
         self.env = dict(os.environ, FAKE_LOG=str(self.log), FAKE_CHROME_LOG=str(self.base / "chrome.log"),
-                        SHOULDER_DEBUG="1", HOME=str(self.home))
+                        SHOULDER_DEBUG="1", HOME=str(self.home),
+                        FAKE_OWNS="1")
         self.procs = []
+        self.addCleanup(self.quit_chrome)
         self.addCleanup(self.reap)
+
+    def quit_chrome(self):
+        """The agent Chrome outlives its sessions."""
+        for lock in [*Path(self.paths["PROFILE_ROOT"]).glob("*/SingletonLock"),
+                     *Path(self.paths["STATE_ROOT"]).glob("*/profile/SingletonLock")]:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(os.readlink(lock).rpartition("-")[2]), 9)
+
+    def fake_chrome(self, path="model"):
+        """The fake agent Chrome's model, after what path asks of it."""
+        words = (Path(self.paths["PROFILE_ROOT"]) / "agent" / "DevToolsActivePort").read_text().split()
+        conn = http.client.HTTPConnection("127.0.0.1", int(words[0]), timeout=5)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/fake/" + path)
+        return json.loads(conn.getresponse().read())
+
+    def pages(self):
+        return self.fake_chrome()["pages"]
+
+    def in_window(self, window):
+        return [p["url"] for p in self.pages() if p["window"] == window]
+
+    def cdp_calls(self, method):
+        log = Path(str(self.base / "chrome.log") + ".cdp")
+        calls = [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+        return [params for name, params in calls if name == method]
+
+    def session_state(self, sid):
+        return json.loads((Path(self.paths["STATE_ROOT"]) / sid / "state.json").read_text())
 
     def reap(self):
         for proc in self.procs:
@@ -395,7 +499,7 @@ class Validation(Base):
 
     def test_argv_and_environment(self):
         sid = "c" * 32
-        self.assertEqual(AS.shoulder_argv(sid)[1:], ["browser", "-y", "-t", "localhost", "-tabs", "new", "-name", "agent-cccccccccccc"])
+        self.assertEqual(AS.shoulder_argv("/s/agent-1"), [AS.SHOULDER, "__serve", "/s/agent-1"])
         # Commands to `nuc` get no configured forwards (~/.ssh/config.d/00-plain-keys); a share adds only its own.
         self.assertEqual(AS.ssh_receive_argv("/home/s/.cache/agent-shoulder/%s/s.sock" % sid, 4321, sid), [
             "ssh", "-T", "-R", "/home/s/.cache/agent-shoulder/%s/s.sock:127.0.0.1:4321" % sid, "nuc",
@@ -518,6 +622,9 @@ class Chrome(Base):
         args = self.started()[0]
         self.assertIn("--user-data-dir=%s" % self.profile, args)
         self.assertIn("--remote-debugging-port=0", args)
+        # No window of its own: each session opens one, in the background.
+        self.assertIn("--no-startup-window", args)
+        self.assertNotIn("about:blank", args)
         with mock.patch.object(AS, "owns", return_value=True):
             self.assertEqual(AS.ensure_chrome(str(self.profile), "project-demo"), (port, None))
         self.assertEqual(len(self.started()), 1)
@@ -542,6 +649,7 @@ class Chrome(Base):
         self.assertIn("--remote-debugging-port=0", args)
         self.assertIn("--restore-last-session", args)
         self.assertNotIn("about:blank", args)
+        self.assertNotIn("--no-startup-window", args)
         # Another program on the profile is never quit.
         AS.stop_process(proc)
         (self.profile / "SingletonLock").unlink(missing_ok=True)
@@ -586,7 +694,7 @@ class Chrome(Base):
 
 class LocalShares(Base):
     def start(self, cwd, env=None):
-        proc = self.launch("start", cwd=cwd, extra={"IS_MAC": True}, env=dict({"FAKE_NO_CHROME": "1"}, **(env or {})))
+        proc = self.launch("start", cwd=cwd, extra={"IS_MAC": True}, env=env)
         line = proc.stdout.readline().decode()
         if not line.startswith("ready "):
             self.fail("no ready line: %r %s" % (line, proc.stderr.read().decode()))
@@ -600,10 +708,25 @@ class LocalShares(Base):
         # Ready only after the share's own state showed the shared tab (the 4th answer).
         self.assertGreaterEqual(max(n.get("state", 0) for n in self.notes()), 4)
         started = self.notes()[0]
-        self.assertEqual(started["argv"], ["browser", "-y", "-t", "localhost", "-tabs", "new", "-name", "agent-" + sid[:12]])
+        directory = os.path.join(self.paths["SHOULDER_SESSIONS"], "agent-" + sid[:12])
+        self.assertEqual(started["argv"], ["__serve", directory])
+        self.assertEqual(started["modes"], [0o700, 0o600])
+        config = started["config"]
+        self.assertRegex(config.pop("started"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertNotIn(".", config.pop("host"))
+        self.assertEqual(config, {"name": "agent-" + sid[:12], "dir": directory, "browser": "chrome", "port": 0,
+                                  "cwd": self.paths["HOME"], "command": ["/usr/bin/false"]})
+        # Exactly the tab the helper created was shared, by its tab target, on localhost only.
+        page = self.pages()[0]
+        self.assertEqual([n for n in self.notes() if "ctl" in n], [
+            {"ctl": "/ctl/browser", "query": {"browser": "chrome", "tabs": "pick", "pick": page["tab"],
+                                              "dir": os.path.join(self.paths["PROFILE_ROOT"], "agent")}},
+            {"ctl": "/ctl/share", "query": {"transport": "localhost"}}])
         self.assertEqual(started["env"], {"SHOULDER_CHROME_DIR": os.path.join(self.paths["PROFILE_ROOT"], "agent")})
         state = Path(self.paths["STATE_ROOT"]) / sid / "state.json"
         self.assertEqual(stat.S_IMODE(state.stat().st_mode), 0o600)
+        self.assertNotIn("sock", state.read_text())  # the control socket is nobody's business
+        self.assertEqual(self.session_state(sid)["tab"], page["targetId"])
 
         rc, out, err = self.run_helper("get", sid, "page", cwd=repo)
         self.assertEqual(rc, 0, err)
@@ -632,7 +755,9 @@ class LocalShares(Base):
         self.assertEqual(rc, 0, err)
         self.assertEqual(proc.wait(10), 0)
         self.assertFalse((Path(self.paths["STATE_ROOT"]) / sid).exists())
-        self.assertIn({"terminated": True}, self.notes())
+        self.assertIn({"quit": True}, self.notes())
+        self.assertFalse(os.path.exists(directory))
+        self.assertEqual(self.pages(), [])
         rc, _, err = self.run_helper("get", sid, "state", cwd=repo)
         self.assertEqual(rc, 1)
         self.assertIn("no such session", err)
@@ -668,6 +793,85 @@ class LocalShares(Base):
         self.assertEqual(proc.wait(10), 0)
         self.assertIn("share ended", proc.stderr.read().decode())
         self.assertFalse((Path(self.paths["STATE_ROOT"]) / sid).exists())
+
+    def test_a_share_that_fails_leaves_nothing_behind(self):
+        repo = make_repo(self.home / "Projects/demo")
+        for env, message in (({"FAKE_SHARE_MODE": "choose"}, AS.SHARE_FAILED), ({"FAKE_SHARE_MODE": "refuse"}, AS.SHARE_FAILED),
+                             ({"FAKE_SHARE_MODE": "die"}, AS.SHARE_FAILED), ({"FAKE_SHARE_MODE": "nosock"}, AS.SHARE_FAILED),
+                             ({"FAKE_UNSHARED": "9999"}, "in time"),
+                             ({"FAKE_NO_WINDOW": "1"}, "could not create a private session window")):
+            with self.subTest(env):
+                if "FAKE_NO_WINDOW" in env:
+                    self.quit_chrome()  # the next one reads it
+                waits = env.get("FAKE_SHARE_MODE") == "nosock" or "FAKE_UNSHARED" in env
+                proc = self.launch("start", cwd=repo, extra={"IS_MAC": True, "STARTUP_TIMEOUT": 1 if waits else 20}, env=env)
+                out, err = proc.communicate(timeout=30)
+                self.assertEqual((proc.returncode, out), (1, b""), err)
+                self.assertIn(message, err.decode())
+                self.assertNotIn(CODE, err.decode())
+                self.assertEqual(self.pages(), [])
+                self.assertEqual(os.listdir(self.paths["SHOULDER_SESSIONS"]) if os.path.isdir(self.paths["SHOULDER_SESSIONS"]) else [], [])
+                self.assertEqual([n for n in os.listdir(self.paths["STATE_ROOT"]) if AS.SESSION_RE.fullmatch(n)], [])
+
+    def test_work_stays_in_the_background_until_it_is_watched(self):
+        repo, other = make_repo(self.home / "Projects/demo"), make_repo(self.home / "Projects/other")
+        a, sid_a, _ = self.start(repo)
+        # Tabs the user has there already, blank or not, are never taken or closed.
+        self.fake_chrome("add?url=about:blank&window=900")
+        b, sid_b, _ = self.start(other)
+        win_a, win_b = self.session_state(sid_a)["window"], self.session_state(sid_b)["window"]
+        self.assertNotEqual(win_a, win_b)
+        self.assertEqual(len(self.pages()), 3, "one page a session, and the user's")
+        post = lambda sid, endpoint, body, cwd: self.run_helper("post", sid, endpoint, cwd=cwd, body=body)
+        self.assertEqual(post(sid_a, "navigate", b"https://example.com/a", repo)[0], 0)
+        self.assertEqual(post(sid_b, "navigate", b"https://example.com/b", other)[0], 0)
+        self.assertEqual(self.run_helper("get", sid_a, "screenshot", cwd=repo)[0], 0)
+        self.assertEqual((self.in_window(win_a), self.in_window(win_b)), (["https://example.com/a"], ["https://example.com/b"]))
+        # An extra tab comes to the front, so it has to be asked for in those words.
+        for endpoint, body in (("open", b"https://example.com/x"), ("open?background=1", b"https://example.com/x"),
+                               ("open?show=1&background=1", b"https://example.com/x"), ("open?show=0", b"https://example.com/x"),
+                               ("open?show=1", b" \n"), ("open?show=1", b"about:blank")):
+            rc, _, err = post(sid_a, endpoint, body, repo)
+            self.assertEqual((rc, AS.OPEN_HELP in err), (1, True), (endpoint, body))
+        self.assertEqual(self.fake_chrome()["raised"], 0)
+        self.assertEqual(self.cdp_calls("Target.activateTarget"), [])
+        # Watching: the page itself, already loaded, once.
+        self.assertEqual(post(sid_b, "focus?tab=t1", b"", other)[0], 0)
+        self.assertEqual((self.fake_chrome()["raised"], self.fake_chrome()["last"]), (1, win_b))
+        # b's window was used last, yet a's watched tab opens in a's window.
+        self.assertEqual(post(sid_a, "open?show=1", b"https://example.com/a2", repo)[0], 0)
+        self.assertEqual(self.in_window(win_a), ["https://example.com/a", "https://example.com/a2"])
+        self.assertEqual([n for n in self.notes() if n.get("post", "").startswith(("focus", "open"))],
+                         [{"post": "focus?tab=t1", "body": ""}, {"post": "focus", "body": ""},
+                          {"post": "open", "body": "https://example.com/a2"}])
+        # Stopping closes what the session opened, not a page the user has beside it.
+        self.fake_chrome("add?url=https://example.com/signing-in&window=%d" % win_a)
+        self.assertEqual(self.run_helper("stop", sid_a, cwd=repo)[0], 0)
+        self.assertEqual(a.wait(10), 0)
+        self.assertEqual(self.in_window(win_a), ["https://example.com/signing-in"])
+        b.send_signal(2)
+        self.assertEqual(b.wait(10), 0)
+        self.assertEqual(sorted(p["url"] for p in self.pages()), ["about:blank", "https://example.com/signing-in"])
+
+    def test_a_watched_tab_needs_its_window_in_front(self):
+        repo = make_repo(self.home / "Projects/demo")
+        proc, sid, _ = self.start(repo, env={"FAKE_FOCUS_FAILS": "1"})
+        rc, _, err = self.run_helper("post", sid, "open?show=1", cwd=repo, body=b"https://example.com/x")
+        self.assertEqual(rc, 1)
+        self.assertIn("no tabs are shared", err)
+        self.assertEqual(len(self.pages()), 1)
+
+    def test_pages_of_another_chrome_are_left_alone(self):
+        repo = make_repo(self.home / "Projects/demo")
+        proc, sid, _ = self.start(repo)
+        state, profile = self.session_state(sid), os.path.join(self.paths["PROFILE_ROOT"], "agent")
+        port, ws = AS.devtools_endpoint(profile)
+        for args in ((state["window"], state["tab"], (port, ws + "0")), (state["window"], state["tab"], None),
+                     (state["window"] + 1, state["tab"], (port, ws)), (state["window"], None, (port, ws))):
+            AS.close_session_pages(None, profile, *args)
+            self.assertEqual(len(self.pages()), 1, args)
+        AS.close_session_pages(None, profile, state["window"], state["tab"], (port, ws))
+        self.assertEqual(self.pages(), [])
 
     def test_revokes_a_server_left_behind(self):
         sid = "e" * 32
@@ -718,7 +922,6 @@ class LocalLogin(Base):
         self.repo = make_repo(self.home / "Projects/demo")
         self.extra = {"IS_MAC": True, "NODE": sys.executable, "LOGIN_HELPER": str(self.base / "login.py"),
                       "LOGIN_TIMEOUT": 20, "POLL": 0.1}
-        self.addCleanup(self.quit_chrome)
 
     def config(self, **kw):
         (self.home / "fake-login.json").write_text(json.dumps(kw))
@@ -727,15 +930,9 @@ class LocalLogin(Base):
         path = self.home / "fake-login.log"
         return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
 
-    def quit_chrome(self):
-        for lock in Path(self.paths["PROFILE_ROOT"]).glob("*/SingletonLock"):
-            pid = int(os.readlink(lock).rpartition("-")[2])
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, 9)
-
     def start(self, cwd=None):
         proc = self.launch("start", cwd=cwd or self.repo, extra=self.extra,
-                           env={"FAKE_OWNS": "1", "FAKE_TAB_FILE": str(self.tab)})
+                           env={"FAKE_TAB_FILE": str(self.tab)})
         line = proc.stdout.readline().decode()
         if not line.startswith("ready "):
             self.fail("no ready line: %r %s" % (line, proc.stderr.read().decode()))
@@ -786,8 +983,7 @@ class LocalLogin(Base):
             with self.assertRaises(AS.Fail):
                 AS.check_harness(harness)
         rc, out, err = self.run_helper("login", sid, "accounts.google.com", "pi", cwd=self.repo, extra=self.extra)
-        self.assertEqual((rc, out.decode().split(":")[0]), (1, "manual_required"))
-        self.assertIn("manual", err)
+        self.assertEqual((rc, out.decode()), (1, "manual_required: Google needs agent-shoulder manual <id> on the Mac hosting Chrome.\n"))
         rc, _, err = self.run_helper("login", sid, "https://example.com/", "pi", cwd=self.repo, extra=self.extra)
         self.assertIn("not a host", err)
         other = make_repo(self.home / "Projects/other")
@@ -808,6 +1004,7 @@ class LocalLogin(Base):
             self.config(status=status)
             rc, out, _ = self.run_helper("login", sid, "example.com", "pi", cwd=self.repo, extra=self.extra)
             self.assertEqual((rc, out.decode().split(":")[0]), (1, status))
+            self.assertNotIn("agent-shoulder signin", out.decode())  # its own window is already open
         self.config(status=self.SENTINEL)  # anything but a status word is never passed on
         rc, out, _ = self.run_helper("login", sid, "example.com", "pi", cwd=self.repo, extra=self.extra)
         self.assertEqual((rc, out.decode().strip()), (1, AS.UNKNOWN_LOGIN))
@@ -854,64 +1051,31 @@ class LocalLogin(Base):
         self.assertIn("project browser", err)
         self.assertEqual(self.helper_runs(), [])
 
-    def pages(self):
-        words = (Path(self.paths["PROFILE_ROOT"]) / "agent" / "DevToolsActivePort").read_text().split()
-        conn = http.client.HTTPConnection("127.0.0.1", int(words[0]), timeout=5)
-        conn.request("GET", "/fake/pages")
-        return json.loads(conn.getresponse().read())
-
-    def test_each_session_gets_a_window_of_its_own(self):
-        self.extra = dict(self.extra)
-        env = {"FAKE_OWNS": "1", "FAKE_TAB_FILE": str(self.tab), "FAKE_CDP": "1"}
-        a = self.launch("start", cwd=self.repo, extra=self.extra, env=env)
-        sid_a = a.stdout.readline().decode().split()[1]
-        other = make_repo(self.home / "Projects/other3")
-        b = self.launch("start", cwd=other, extra=self.extra, env=env)
-        sid_b = b.stdout.readline().decode().split()[1]
-        state = lambda sid: json.loads((Path(self.paths["STATE_ROOT"]) / sid / "state.json").read_text())
-        win_a, win_b = state(sid_a)["window"], state(sid_b)["window"]
-        self.assertIsInstance(win_a, int)
-        self.assertNotEqual(win_a, win_b)
-        by_window = lambda w: [p["url"] for p in self.pages() if p["window"] == w]
-        # Each window holds its session's tab only: the placeholder that opened it is gone.
-        self.assertEqual(by_window(win_a), ["shoulder-tab"])
-        self.assertEqual(by_window(win_b), ["shoulder-tab"])
-        self.assertEqual(state(sid_a)["tab"], next(p["targetId"] for p in self.pages() if p["window"] == win_a))
-        # b's window was used last, yet a's new tab opens in a's window.
-        rc, _, err = self.run_helper("post", sid_a, "open", cwd=self.repo, body=b"https://example.com/a",
-                                     extra=self.extra)
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(by_window(win_a), ["shoulder-tab", "https://example.com/a"])
-        rc, _, err = self.run_helper("signin", sid_b, "https://example.com/login", cwd=other, extra=self.extra)
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(by_window(win_b), ["shoulder-tab", "https://example.com/login"])
-        # Stopping a session closes its window; the other one stays.
-        self.assertEqual(self.run_helper("stop", sid_a, cwd=self.repo)[0], 0)
-        self.assertEqual(a.wait(10), 0)
-        self.assertEqual(by_window(win_a), [])
-        self.assertEqual(len(by_window(win_b)), 2)
-        self.assertEqual(self.run_helper("stop", sid_b, cwd=other)[0], 0)
-        self.assertEqual(b.wait(10), 0)
-
-    def test_signin_opens_a_tab_no_agent_shares(self):
+    def test_signin_opens_a_window_no_agent_shares(self):
         proc, sid = self.start()
-        http_log = Path(str(self.base / "chrome.log") + ".http")
+        create = "Target.createTarget"
         for bad in ("http://example.com/login", "javascript:alert(1)", "https://u:p@example.com/", "file:///etc/passwd",
                     "https://exa mple.com/"):
             rc, _, err = self.run_helper("signin", sid, bad, cwd=self.repo, extra=self.extra)
             self.assertEqual(rc, 1, bad)
-        self.assertFalse(http_log.exists())
+        self.assertEqual(len(self.cdp_calls(create)), 1)
         other = make_repo(self.home / "Projects/other2")
         rc, _, err = self.run_helper("signin", sid, "https://example.com/login", cwd=other, extra=self.extra)
         self.assertIn("another project", err)
         rc, out, err = self.run_helper("signin", sid, "https://example.com/login?next=/x", cwd=self.repo, extra=self.extra)
         self.assertEqual(rc, 0, err)
         self.assertIn(b"no agent can see", out)
-        calls = [json.loads(l) for l in http_log.read_text().splitlines()]
-        self.assertEqual(calls, [["PUT", "/json/new?https://example.com/login?next=/x"],
-                                 ["GET", "/json/activate/ABCDEF0123456789"]])
+        # In front, in a window of its own, once; the session's own tab is not touched.
+        self.assertEqual(self.cdp_calls(create)[1:], [{"url": "https://example.com/login?next=/x", "newWindow": True, "background": False}])
+        self.assertEqual(self.cdp_calls("Target.activateTarget"), [])
+        window = self.session_state(sid)["window"]
+        self.assertEqual(self.in_window(window), ["about:blank"])
+        rc, out, _ = self.run_helper("get", sid, "state", cwd=self.repo, extra=self.extra)
+        self.assertEqual(len(json.loads(out)["tabs"]), 1)
+        # The user may still be signing in there: a stop leaves it.
         self.assertEqual(self.run_helper("stop", sid, cwd=self.repo)[0], 0)
         self.assertEqual(proc.wait(10), 0)
+        self.assertEqual([p["url"] for p in self.pages()], ["https://example.com/login?next=/x"])
 
     def test_manual_reopens_chrome_without_debugging(self):
         proc, sid = self.start()
@@ -925,7 +1089,7 @@ class LocalLogin(Base):
         lock = Path(self.paths["PROFILE_ROOT"]) / "agent" / "SingletonLock"
         before = int(os.readlink(lock).rpartition("-")[2])
         # manual quits the agent Chrome itself: the user is never asked to.
-        manual = self.launch("manual", sid, cwd=self.base, extra=self.extra, env={"FAKE_OWNS": "1"})
+        manual = self.launch("manual", sid, cwd=self.base, extra=self.extra)
         out, err = manual.communicate(timeout=30)
         self.assertEqual(manual.returncode, 0, err)
         self.assertTrue(self.wait_for(lambda: os.path.lexists(lock) and
@@ -939,6 +1103,7 @@ class LocalLogin(Base):
         self.assertTrue(any(a.startswith("--user-data-dir=") and a.endswith("/profiles/agent") for a in last))
         self.assertFalse([a for a in last if "remote-debugging" in a], last)
         self.assertIn("--restore-last-session", last)
+        self.assertNotIn("--no-startup-window", last)
         self.assertTrue(os.path.exists(os.path.join(self.paths["STATE_ROOT"], "locks", "agent.manual")))
         # Real shoulder ends with its Chrome; the fake one does not, so stop it.
         self.assertEqual(self.run_helper("stop", sid, cwd=self.repo)[0], 0)

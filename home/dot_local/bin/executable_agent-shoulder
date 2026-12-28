@@ -3,9 +3,10 @@
 
 Every project shares one persistent agent Chrome profile on each Mac, separate from the
 user's personal Chrome, so a site the user signed in to once is signed in for every
-project. Every agent session gets a fresh tab in it through a `shoulder browser -tabs new`
-share and sees only that tab and the tabs it opens; a directory outside git gets a
-throwaway profile instead. A NUC agent asks for a share with `pair`; the
+project. Every agent session gets one tab, in a background window of its own, shared through
+shoulder, and sees only that tab and the tabs opened from it; a directory outside git gets a
+throwaway profile instead. Nothing comes to the front until an agent asks for it (`post focus`,
+`post open?show=1`) or a sign-in needs the user. A NUC agent asks for a share with `pair`; the
 user runs `agent-shoulder share <id>` on a Mac, which forwards that one share to the NUC
 over SSH. Share codes stay in private state files; agents call the browser with
 `agent-shoulder get|post <id> <endpoint>`.
@@ -15,12 +16,16 @@ over SSH. Share codes stay in private state files; agents call the browser with
   agent-shoulder share <id>         (Mac, the user) answer a NUC agent's pair request
   agent-shoulder get <id> <endpoint>[?query]
   agent-shoulder post <id> <endpoint>[?query]   (the body comes from stdin)
+                                    `focus` and `open?show=1` bring the window to the front, for
+                                    work the user watches; everything else stays in the background
   agent-shoulder stop <id>
   agent-shoulder login <id> <host> <harness>   sign the agent Chrome in to host with the
                                     user's Bitwarden login, approved with Touch ID on the Mac
-  agent-shoulder signin <id> <url>  (Mac) open url in a tab of the agent Chrome that no agent
-                                    sees, in front, for the user to sign in by hand there
-                                    (Bitwarden fills it); the agent's tab gets the sign-in
+  agent-shoulder signin <id> <url>  (Mac) open url in a window of the agent Chrome that no
+                                    agent sees, in front, for the user to sign in by hand there
+                                    (Bitwarden fills it); the agent's tab gets the sign-in. For
+                                    pages `login` cannot do, never after it: `login` leaves its
+                                    own window open
   agent-shoulder manual <id>        (Mac, the user) reopen the agent Chrome without automation,
                                     for sites such as Google that refuse automated browsers;
                                     the next start restores automation by itself
@@ -30,8 +35,9 @@ browser-level separation against accidents, not a sandbox against the same Unix 
 
 `login` never shows the agent a credential: on the Mac sharing the session, a helper
 (~/.local/libexec/agent-shoulder-login.mjs) opens the agent's current page, the login page
-of <host>, in a private tab no agent shares, asks `aac-touchid` for that host's login and
-submits the one plain sign-in form there. The agent and the NUC only get a status.
+of <host>, in a background window no agent shares, asks `aac-touchid` for that host's login and
+submits the one plain sign-in form there. That window comes to the front only when the site needs
+the user (a captcha, a passkey, a device code). The agent and the NUC only get a status.
 """
 from __future__ import annotations
 
@@ -86,17 +92,15 @@ FRAME_LIMIT = 1024  # one control message between a Mac and the NUC
 LOGIN_STATUSES = ("submitted", "manual_required", "not_approved", "origin_mismatch", "unavailable", "unknown")
 UNKNOWN_LOGIN = "Login outcome unknown; check the site before trying again."
 LOGIN_MESSAGES = {
-    "submitted": "submitted: the sign-in was sent in a private tab of the agent Chrome, each step once "
-                 "(username, password, and a one-time code when the site asked for one and the user approved "
-                 "it). Read the site again (a plain navigate or reload) to see whether you are signed in; if it "
-                 "still wants a device code, a passkey or a captcha, that tab is in front: tell the user in one "
-                 "line and wait on your own tab (get wait) until you are signed in. Never send the login again.",
-    "manual_required": "manual_required: this sign-in needs the user (Google, a captcha, a passkey, an "
-                       "unsupported form, or a step that did not finish). Run `agent-shoulder signin <id> "
-                       "<login url>`, tell the user in one line, and wait on your own tab (get wait) until you "
-                       "are signed in.",
-    "not_approved": "not_approved: the user declined, the approval timed out, or Bitwarden has no single "
-                    "login for this host. Do not ask again; ask the user.",
+    "submitted": "submitted: the sign-in was sent once, in a private window of the agent Chrome. Check the site "
+                 "once (a plain navigate or reload). If you are not signed in yet, the user has a step left in "
+                 "that window (a device code, a passkey, a captcha): tell them in one line and wait on your own "
+                 "tab (get wait). Never send the login again.",
+    "manual_required": "manual_required: Finish in the private window on the Mac hosting Chrome. Do not open "
+                       "another sign-in page. Wait on your own tab.",
+    "not_approved": "not_approved: the user declined, the approval timed out, the Mac was unavailable (locked, "
+                    "asleep or closed), or Bitwarden has no single login for this host. Do not ask again; ask "
+                    "the user.",
     "origin_mismatch": "origin_mismatch: your current tab must be the site's login page itself "
                        "(https://<host>/..., no query or fragment), the Bitwarden item's URI must be on that "
                        "same site (the exact host on shared hosts such as github.io), and the form must post to "
@@ -113,11 +117,15 @@ SESSION_RE = re.compile(r"[0-9a-f]{32}")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 PROJECT_RE = re.compile(r"project-[A-Za-z0-9][A-Za-z0-9._-]{0,99}|repo-[0-9a-f]{16}|scratch-[0-9a-f]{32}")
 CODE_RE = re.compile(r"[A-Za-z0-9_-]{8,128}")
+TAB_RE = re.compile(r"t[0-9]{1,9}")  # shoulder's name for a shared tab
 PASTE_RE = re.compile(r"curl -s http://127\.0\.0\.1:(\d{1,5})/([A-Za-z0-9_-]{8,128})/")
 REMOTE_SOCKET_RE = re.compile(r"/home/[a-z_][a-z0-9_-]{0,31}/\.cache/agent-shoulder/([0-9a-f]{32})/s\.sock")
 
 GET = frozenset({"state", "page", "html", "console", "network", "wait", "screenshot"})
 POST = frozenset({"navigate", "click", "type", "key", "scroll", "js", "open", "close", "focus", "dialog"})
+
+SHARE_FAILED = "shoulder could not share the session tab; check the pinned version"
+OPEN_HELP = "Use navigate in the current tab; for an extra watched tab use open?show=1 with a URL."
 
 now = time.time
 sleep = time.sleep
@@ -388,13 +396,18 @@ def quit_chrome(pid, profile, project):
 
 
 def launch_chrome(profile, debug=True, restore=False):
+    """Start Chrome on profile. For agents (debug) it starts with no window at all, behind the
+    user's apps: each session then opens its own."""
     if not os.path.exists(CHROME):
         raise Fail("Google Chrome is not installed at %s" % CHROME)
     args = [CHROME, "--user-data-dir=" + profile]
     if debug:
         args.append("--remote-debugging-port=0")
     args += ["--no-first-run", "--no-default-browser-check"]
-    args += ["--restore-last-session"] if restore else ["about:blank"]
+    if restore:
+        args.append("--restore-last-session")
+    elif debug:
+        args.append("--no-startup-window")
     return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -463,9 +476,10 @@ def ensure_chrome(profile, project):
 
 # ---------------------------------------------------------------- windows
 #
-# Every session gets a window of its own in the shared agent Chrome. shoulder opens a tab (its
-# share's first tab, and every `open`) in the window Chrome used last, so before each of those
-# agent-shoulder makes the session's window the last one used, one session at a time (a lock).
+# Every session gets a window of its own in the shared agent Chrome, opened in the background with
+# one tab, which shoulder then shares by its exact target id. Chrome opens any later tab in the
+# window it used last, and cannot be told which one, so an extra tab is only for watched work:
+# `open?show=1` first brings the session's window to the front (one at a time, a lock).
 
 class Cdp:
     """A minimal Chrome DevTools Protocol client for the browser endpoint on loopback."""
@@ -579,63 +593,58 @@ def window_pages(cdp, window):
 
 
 def new_window(cdp):
-    """Open a window with a placeholder tab, in front: (window id, placeholder target id)."""
-    target = cdp.call("Target.createTarget", {"url": "about:blank", "newWindow": True}).get("targetId")
-    window = target and window_of(cdp, target)
-    if not window:
-        raise Fail("Chrome did not open a window")
-    cdp.call("Target.activateTarget", {"targetId": target})
-    return window, target
+    """Open a window in the background with one blank tab: (window id, page target id, tab target
+    id). A tab (what the strip shows, what shoulder picks) and its page are separate targets."""
+    tab, done = None, False
+    try:
+        tab = cdp.call("Target.createTarget", {"url": "about:blank", "newWindow": True, "background": True,
+                                               "forTab": True}).get("targetId")
+        deadline = now() + STARTUP_TIMEOUT
+        while tab and now() < deadline:
+            cdp.call("Target.getTargetInfo", {"targetId": tab})  # fails once the tab is gone
+            window = window_of(cdp, tab)
+            pages = window_pages(cdp, window) if window is not None else []
+            if len(pages) == 1:
+                done = True
+                return window, pages[0], tab
+            if pages:
+                break  # not a window of our own
+            sleep(0.1)
+    except (Fail, OSError, ValueError):
+        pass
+    finally:
+        if tab and not done:
+            with contextlib.suppress(Fail, OSError, ValueError):
+                cdp.call("Target.closeTarget", {"targetId": tab})
+    raise Fail("could not create a private session window")
 
 
-def focus_window(cdp, window, prefer=None):
-    """Make window the one Chrome used last (activating prefer, the session's own tab, if it is
-    still there). False when the window is gone."""
-    pages = window_pages(cdp, window)
-    if not pages:
-        return False
-    cdp.call("Target.activateTarget", {"targetId": prefer if prefer in pages else pages[0]})
-    return True
-
-
-def close_window(cdp, window):
-    for target in window_pages(cdp, window):
-        with contextlib.suppress(Fail):
-            cdp.call("Target.closeTarget", {"targetId": target})
-
-
-def settle_window(profile, window, placeholder):
-    """After shoulder opened the session's tab: (window, tab) with the placeholder closed, or
-    (None, None) when the tab went to another window (then the empty window is closed)."""
-    with devtools(profile) as cdp:
-        pages = [p for p in window_pages(cdp, window) if p != placeholder]
-        if not pages:
-            close_window(cdp, window)
-            print("agent-shoulder: the shared tab opened outside the session's window", file=sys.stderr)
-            return None, None
-        with contextlib.suppress(Fail):
-            cdp.call("Target.closeTarget", {"targetId": placeholder})
-        return window, pages[0]
-
-
-@contextlib.contextmanager
-def in_window(state, needed=True):
-    """While shoulder opens a tab for a local session: its window is the one Chrome used last, so
-    the tab opens there. A NUC session's tabs open wherever Chrome puts them."""
-    window, profile = state.get("window"), state.get("profile")
-    if not needed or not IS_MAC or not isinstance(window, int) or not isinstance(profile, str):
-        yield
+def close_session_pages(local, profile, window, page_id, endpoint):
+    """Close what the session opened, and only that: the tabs shoulder says came from it, then its
+    first page if it is still in its window. A page no share includes (the user's sign-in) stays.
+    Nothing is touched when the Chrome is no longer the one the session started in."""
+    if page_id is None or endpoint is None or devtools_endpoint(profile) != endpoint:
         return
-    with window_lock() as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        with contextlib.suppress(Fail, OSError, ValueError):
-            with devtools(profile) as cdp:
-                focus_window(cdp, window, state.get("tab"))
-        yield
+    deadline = now() + 2
+    left = lambda: max(0.1, deadline - now())
+    if local:
+        with contextlib.suppress(OSError, ValueError, AttributeError, TypeError, http.client.HTTPException):
+            status, _, body = call(local, "GET", "state", timeout=left())
+            tabs = (json.loads(body).get("tabs") or []) if status == 200 else []
+            opened = [t["id"] for t in tabs if isinstance(t, dict) and t.get("opened_by")
+                      and isinstance(t.get("id"), str) and TAB_RE.fullmatch(t["id"])]
+            for tab in sorted(opened, key=lambda t: int(t[1:]), reverse=True):
+                if now() >= deadline:
+                    break
+                call(local, "POST", "close?tab=" + tab, body=b"", timeout=left())
+    with contextlib.suppress(Fail, OSError, ValueError):
+        with devtools(profile) as cdp:
+            if window_of(cdp, page_id) == window:
+                cdp.call("Target.closeTarget", {"targetId": page_id})
 
 
 def window_lock():
-    """Held while a session makes its window the last used and shoulder opens a tab there."""
+    """Held while a watched `open` brings its session's window forward and opens a tab there."""
     return lock_file("project-windows", ".window.lock")
 
 
@@ -674,14 +683,77 @@ def shoulder_name(session):
     return "agent-" + session[:12]
 
 
-def shoulder_argv(session):
-    return [SHOULDER, "browser", "-y", "-t", "localhost", "-tabs", "new", "-name", shoulder_name(session)]
+def shoulder_argv(directory):
+    return [SHOULDER, "__serve", directory]
+
+
+def start_server(session, profile):
+    """Start this share's shoulder server, as `shoulder browser` does, without its CLI: that one can
+    only share a new foreground tab or guess at the current one. Returns (process, its private
+    control socket), which is never forwarded or shown to an agent."""
+    os.makedirs(os.path.dirname(SHOULDER_SESSIONS), exist_ok=True)
+    directory = os.path.join(private_dir(SHOULDER_SESSIONS), shoulder_name(session))
+    os.mkdir(directory, 0o700)
+    try:
+        write_json(os.path.join(directory, "config.json"), {
+            "name": shoulder_name(session), "dir": directory, "browser": "chrome", "cwd": HOME,
+            "command": ["/usr/bin/false"], "port": 0, "host": socket.gethostname().partition(".")[0],
+            "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+        proc = subprocess.Popen(shoulder_argv(directory), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, env=shoulder_env(profile), start_new_session=True)
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return proc, os.path.join(directory, "sock")
+
+
+def control_post(sock, path, params, timeout):
+    """A call to the share's control API: its JSON object. Errors never repeat what it said."""
+    conn = UnixHTTPConnection(sock, timeout=timeout)
+    try:
+        conn.request("POST", path + "?" + urllib.parse.urlencode(params))
+        resp = conn.getresponse()
+        body = resp.read(65537)
+        data = json.loads(body) if resp.status == 200 and len(body) <= 65536 else None
+    except (OSError, ValueError, http.client.HTTPException):
+        data = None
+    finally:
+        conn.close()
+    if not isinstance(data, dict):
+        raise Fail(SHARE_FAILED)
+    return data
+
+
+def pick_share(proc, sock, profile, tab_id):
+    """Share exactly the tab tab_id on localhost: (port, code)."""
+    deadline = now() + STARTUP_TIMEOUT
+    while True:
+        if proc.poll() is not None or now() >= deadline:
+            raise Fail(SHARE_FAILED)
+        with contextlib.suppress(OSError):
+            st = os.lstat(sock)
+            if stat.S_ISSOCK(st.st_mode) and st.st_uid == os.getuid():
+                conn = UnixHTTPConnection(sock, timeout=1)
+                conn.connect()
+                conn.close()
+                break
+        sleep(0.05)
+    left = lambda: max(0.1, deadline - now())
+    picked = control_post(sock, "/ctl/browser", {"browser": "chrome", "dir": profile, "tabs": "pick",
+                                                 "pick": tab_id}, left())
+    tabs = picked.get("tabs")
+    if picked.get("choose") or picked.get("wait") or not isinstance(tabs, list) or len(tabs) != 1:
+        raise Fail(SHARE_FAILED)
+    paste = control_post(sock, "/ctl/share", {"transport": "localhost"}, left()).get("paste")
+    parsed = parse_paste(paste) if isinstance(paste, str) else None
+    if not parsed or not 0 < parsed[0] < 65536:
+        raise Fail(SHARE_FAILED)
+    return parsed
 
 
 def revoke(session, port):
-    """Make sure this share's server is gone: it runs in its own session (`shoulder __serve`), so a
-    CLI killed early or hard leaves it serving. Quit it over its own local control socket, wait
-    for its agent port to close, then remove its session directory."""
+    """End this share's server: quit it over its own local control socket, wait for its agent port
+    to close, then remove its session directory."""
     directory = os.path.join(SHOULDER_SESSIONS, shoulder_name(session))
     sock = os.path.join(directory, "sock")
     try:
@@ -781,7 +853,7 @@ def call(state, method, path, body=None, timeout=None):
 
 
 def wait_shared(state, deadline, procs=()):
-    """Wait for the share's state to show its own tab: shoulder prints its line before Chrome is ready."""
+    """Wait for the share's own state to show its tab, through the port agents use."""
     while now() < deadline:
         for proc in procs:
             if proc.poll() is not None:
@@ -835,8 +907,7 @@ def check_host(host):
             or any(l.startswith("xn--") for l in labels) or labels[-1].isdigit()):
         raise bad
     if any(h == b or h.endswith("." + b) for b in BLOCKED_HOSTS):
-        raise Manual("Google refuses automated browsers: ask the user to sign in by hand "
-                     "(agent-shoulder manual <id>, on the Mac)")
+        raise Manual("Google needs agent-shoulder manual <id> on the Mac hosting Chrome.")
     return h
 
 
@@ -1086,11 +1157,10 @@ def serve_remote_login(inbox, tunnel, login):
 # ---------------------------------------------------------------- Mac: start, share, serve
 
 def serve(project, session, remote=None, cwd=None):
-    """Share a new tab of the project's Chrome (the agent Chrome) until stopped. remote: the NUC socket path to forward to."""
+    """Share a new tab of the agent Chrome, in a background window of its own, until stopped. remote: the NUC socket path to forward to."""
     directory = session_dir(session, create=True)
-    shoulder = tunnel = chrome = port = login = wlock = window = tab = profile = None
-    stopped = False
-    errors = []
+    shoulder = tunnel = chrome = port = login = None
+    profile = local = window = page_id = endpoint = None
     try:
         write_state(directory, {"role": "share" if remote else "local", "status": "starting", "project": project,
                                 "cwd": cwd, "pid": os.getpid(), "created": now()})
@@ -1099,44 +1169,14 @@ def serve(project, session, remote=None, cwd=None):
         chrome = launched if project.startswith("scratch-") else None
         if not os.access(SHOULDER, os.X_OK):
             raise Fail("shoulder is not installed at %s" % tilde(SHOULDER))
-        placeholder = None
-        if not project.startswith("scratch-"):
-            # A window of the session's own: shoulder's new tab goes to the window Chrome used last.
-            wlock = window_lock()
-            fcntl.flock(wlock, fcntl.LOCK_EX)
-            try:
-                with devtools(profile) as cdp:
-                    window, placeholder = new_window(cdp)
-            except (Fail, OSError, ValueError) as e:  # a tab in whichever window, as before
-                print("agent-shoulder: no window of its own for this session (%s)" % e, file=sys.stderr)
-                wlock.close()
-                wlock = None
-        shoulder = subprocess.Popen(shoulder_argv(session), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, env=shoulder_env(profile), start_new_session=True)
-        first = queue.Queue()
-        lines_of(shoulder.stdout, first)
-        tail_of(shoulder.stderr, errors)
-        try:
-            line = first.get(timeout=STARTUP_TIMEOUT)
-        except queue.Empty:
-            line = None
-        parsed = parse_paste(line or "")
-        if not parsed:
-            sleep(0.3)
-            raise Fail("shoulder did not start a share%s" % (": " + redact(" / ".join(errors)) if errors else
-                                                             " (unexpected output; is the pinned version installed?)"))
-        port, code = parsed
+        endpoint = devtools_endpoint(profile)
+        with devtools(profile) as cdp:
+            window, page_id, tab_id = new_window(cdp)
+        shoulder, sock = start_server(session, profile)
+        port, code = pick_share(shoulder, sock, profile, tab_id)
         local = {"port": port, "code": code}
         if not wait_shared(local, now() + STARTUP_TIMEOUT, (shoulder,)):
-            raise Fail("Chrome did not share a new tab in time%s" % (": " + redact(" / ".join(errors), code, port)
-                                                                     if errors else ""))
-        if window is not None:
-            try:
-                window, tab = settle_window(profile, window, placeholder)
-            except (Fail, OSError, ValueError):
-                window = tab = None
-            wlock.close()
-            wlock = None
+            raise Fail("Chrome did not share the session's tab in time")
         if remote:
             tunnel = subprocess.Popen(ssh_receive_argv(remote, port, session), stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
@@ -1158,23 +1198,21 @@ def serve(project, session, remote=None, cwd=None):
             send_frame(tunnel.stdin, {"t": "hello", "v": 1})
             write_state(directory, {"role": "share", "status": "ready", "project": project, "cwd": cwd,
                                     "pid": os.getpid(), "created": now(), "profile": profile,
-                                    "window": window, "tab": tab})
+                                    "window": window, "tab": page_id})
         else:
             write_state(directory, {"role": "local", "status": "ready", "project": project, "cwd": cwd,
                                     "pid": os.getpid(), "created": now(), "port": port, "code": code,
-                                    "profile": profile, "window": window, "tab": tab})
+                                    "profile": profile, "window": window, "tab": page_id})
         login = LoginRunner(project, local, "NUC" if remote else "this Mac", profile)
         print("ready %s %s" % (session, project), flush=True)
         while True:
             if os.path.exists(os.path.join(directory, "stop")):
-                stopped = True
                 break
             if shoulder.poll() is not None:
                 print("the share ended (Chrome closed or shoulder stopped)", file=sys.stderr)
                 break
             if tunnel is not None and tunnel.poll() is not None:
                 print("the connection to the NUC ended", file=sys.stderr)
-                stopped = True
                 break
             if tunnel is None:
                 serve_local_login(directory, login)
@@ -1185,8 +1223,6 @@ def serve(project, session, remote=None, cwd=None):
         return 0
     finally:
         ignore_signals()
-        if wlock is not None:
-            wlock.close()
         if login is not None:
             login.cancel()
         if tunnel is not None:
@@ -1195,15 +1231,11 @@ def serve(project, session, remote=None, cwd=None):
             except OSError:
                 pass
         stop_process(tunnel)
-        stop_process(shoulder)
+        close_session_pages(local, profile, window, page_id, endpoint)
         if shoulder is not None:
             revoke(session, port)
+        stop_process(shoulder)
         stop_process(chrome)
-        if window is not None and (tab is None or stopped):
-            # A stopped session's window goes with it (and a window whose share never started).
-            with contextlib.suppress(Fail, OSError, ValueError):
-                with devtools(profile) as cdp:
-                    close_window(cdp, window)
         shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -1476,8 +1508,21 @@ def request(session, method, endpoint, body=None, out=None, err=None):
         raise Fail("the session is not ready")
     check_owner(state)
     code = state["code"]
+    path, _, query = target.partition("?")
+    watched = method == "POST" and path == "open"
+    if watched:
+        url = (body or b"").decode(errors="replace").strip()
+        if query != "show=1" or not url or url.lower() == "about:blank":
+            raise Fail(OPEN_HELP)
     try:
-        with in_window(state, method == "POST" and target.split("?")[0] == "open"):
+        if watched:
+            # Chrome opens the tab in the window used last: bring the session's forward first.
+            with window_lock() as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                status, headers, data = call(state, "POST", "focus", body=b"")
+                if status < 300:
+                    status, headers, data = call(state, "POST", "open", body=body)
+        else:
             status, headers, data = call(state, method, target, body=body if method == "POST" else None)
     except (OSError, http.client.HTTPException):
         raise Fail("the browser share is not reachable (stopped?)")
@@ -1518,8 +1563,7 @@ def cmd_login(session, host, harness, out=None, err=None):
     try:
         host = check_host(host)
     except Manual as e:
-        print(LOGIN_MESSAGES["manual_required"], file=out)
-        print("agent-shoulder: %s" % e, file=err)
+        print("manual_required: %s" % e, file=out)
         return 1
     harness = check_harness(harness)
     directory, state = load(session)
@@ -1595,9 +1639,9 @@ def vet_signin_url(url):
 
 
 def cmd_signin(session, url, out=None):
-    """Open url in a new tab of the agent Chrome that no share includes, in front, so the user
+    """Open url in a new window of the agent Chrome that no share includes, in front, so the user
     signs in there by hand (Bitwarden's extension can fill it). The cookies reach every agent
-    tab; the agent never sees that tab or its fields."""
+    tab; the agent never sees that window or its fields."""
     out = out or sys.stdout
     if not IS_MAC:
         raise Fail("signin runs on the Mac that has the agent Chrome; from the NUC, ask the user to "
@@ -1611,25 +1655,16 @@ def cmd_signin(session, url, out=None):
     if project.startswith("scratch-"):
         raise Fail("a throwaway profile keeps no sign-ins: start the session in a git checkout")
     profile = profile_for(project, None)
-    port = devtools_port(profile)
-    if port is None:
+    if devtools_port(profile) is None:
         raise Fail("the agent Chrome is not running with automation; start a session first")
     try:
-        with in_window(state):  # in the session's own window, beside its tab
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-            conn.request("PUT", "/json/new?" + urllib.parse.quote(url, safe=":/?&=%#+@,;"))
-            resp = conn.getresponse()
-            info = json.loads(resp.read() or b"{}") if resp.status == 200 else {}
-            target = info.get("id")
-            if isinstance(target, str) and re.fullmatch(r"[A-Za-z0-9]{8,64}", target):
-                conn.request("GET", "/json/activate/" + target)
-                conn.getresponse().read()
-            conn.close()
-    except (OSError, ValueError, http.client.HTTPException):
+        with devtools(profile) as cdp:
+            target = cdp.call("Target.createTarget", {"url": url, "newWindow": True, "background": False}).get("targetId")
+    except (Fail, OSError, ValueError):
         target = None
     if not target:
         raise Fail("could not open the page in the agent Chrome")
-    print("Opened %s in a tab of the agent Chrome that no agent can see. Ask the user to sign in "
+    print("Opened %s in a window of the agent Chrome that no agent can see. Ask the user to sign in "
           "there (Bitwarden can fill it), then wait on your own tab (get wait) for the signed-in page; "
           "they need not tell you." % urllib.parse.urlsplit(url).hostname, file=out)
     return 0

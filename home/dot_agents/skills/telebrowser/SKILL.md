@@ -1,15 +1,16 @@
 ---
 name: telebrowser
-description: "The NUC's fallback browser: a headful Chromium on the NUC with a persistent profile per project, for work that must run unattended, when no Mac can share a tab (shoulder), or when downloads must land on the NUC (account exports such as Google Takeout, long downloads). Drive it with the telebrowser MCP tools; hand off to the user with browser_handoff."
+description: "The NUC's own browser: a Chromium on the NUC with a persistent profile per project, for autonomous work that needs neither a Mac sign-in nor the user watching, and when downloads must land on the NUC (account exports such as Google Takeout, long downloads). Drive it with the telebrowser MCP tools; hand off to the user with browser_handoff."
 ---
 
 # Telebrowser
 
-On the NUC, prefer shoulder (`agent-shoulder pair`, load its skill): the user shares a tab of
-the agent Chrome on a Mac. Use telebrowser when that does not fit: the user is away and
-the work must run unattended, or files must land on the NUC. Its profiles are separate from
-the Macs' agent Chrome, so a sign-in in one is not in the other. Never repeat an action
-that may already have happened in the other browser.
+On the NUC, use telebrowser for work that can run by itself, and when files must land on the
+NUC. Use shoulder (`agent-shoulder pair`, load its skill) when the work needs a sign-in the
+user has in the agent Chrome on a Mac, or when they want to watch it there. The two keep
+separate profiles, so a sign-in in one is not in the other, and only the Macs have the Touch ID
+`login`: here the user signs in by hand. Never repeat an action that may already have happened
+in the other browser.
 
 Every project on the NUC has its own Chromium on a shared desktop. The project is the
 main checkout's directory name (worktrees share it); outside a git repository it is
@@ -29,7 +30,8 @@ main checkout's directory name (worktrees share it); outside a git repository it
 2. If a human is needed (login, captcha, 2FA, passkey, consent), call
    `browser_handoff` with the task. It raises the window, keeps the browser alive, and
    returns the message to give the user.
-3. Give the user that message, end your turn, and wait. Do not drive the page while they
+3. Give the user that message, end your turn, and wait (unlike shoulder, where you wait on your
+   own tab: here you share the window with them). Do not drive the page while they
    work in it, and do not ask for passwords or codes in chat.
 4. When they confirm, snapshot again and carry on.
 
@@ -74,7 +76,8 @@ navigate it rather than opening another. New tabs open in the background; the us
 watching any tab. Close tabs you no longer need (`close_page`); whatever is left closes
 about 30 s after your session ends.
 
-To show the user something (a page you reached, a result to check), call `select_page`
+Leave the window where it is for work nobody watches. When the user asked to see something (a
+page you reached, a result to check), call `select_page`
 with `bringToFront: true`: it selects your tab and raises the project's window over the
 other projects'. Then tell them to open the view. Use `browser_handoff` instead when they
 have to do something in the page.

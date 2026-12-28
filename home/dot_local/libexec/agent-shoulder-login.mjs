@@ -3,8 +3,8 @@
 //
 //   node agent-shoulder-login.mjs prepare   (context JSON on stdin, one status word on stdout)
 //
-// prepare opens a fresh tab of the project's Chrome that no agent shares, loads the login page
-// there and finds its first step (a username, or a username and password) in the main frame or
+// prepare opens a background window of the shared agent Chrome that no agent shares, loads the
+// login page there and finds its first step (a username, or a username and password) in the main frame or
 // a same-site child frame, then runs `aac-touchid run` with bw:// references to exactly that
 // host's username, password and URI. aac-touchid starts this file again as `worker`, with the
 // approved values in its environment: the worker checks the item's URI is the page's own site,
@@ -13,7 +13,7 @@
 // page, a one-time code), each found afresh in a same-site frame and sent at most once. A code
 // is asked for in one more approval: the worker runs `aac-touchid run` again with only
 // bw://<host>#totp, and that child (`code`) fills the code itself, so it never passes through
-// the worker. Nothing but a status word leaves any of these processes: never a credential, a
+// the worker. The window comes to the front only for a step the user must do. Nothing but a status word leaves any of these processes: never a credential, a
 // page's text or an error from the page.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -521,7 +521,7 @@ export async function runPrepare(ctx, deps, policy = PRODUCTION) {
     let targetId;
     let keep = false;
     try {
-        ({ targetId } = await cdp.send("Target.createTarget", { url: "about:blank", background: false }));
+        ({ targetId } = await cdp.send("Target.createTarget", { url: "about:blank", newWindow: true, background: true }));
         const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
         await cdp.send("Page.enable", {}, sessionId);
         const loaded = waitEvent(cdp, (m) => m.sessionId === sessionId && m.method === "Page.loadEventFired", LOAD_TIMEOUT);
@@ -531,11 +531,11 @@ export async function runPrepare(ctx, deps, policy = PRODUCTION) {
         await loaded;
         const { frameTree } = await cdp.send("Page.getFrameTree", {}, sessionId);
         if (!frameAllowed(frameTree && frameTree.frame, host, policy)) return "origin_mismatch";
-        await cdp.send("Target.activateTarget", { targetId });
         const worlds = new Map();
         const found = await firstStep(() => readPage(cdp, sessionId, host, policy, worlds), timing);
         if (found.status !== "ok") {
             keep = found.status === "manual_required"; // the user signs in there
+            if (keep) await cdp.send("Target.activateTarget", { targetId }).catch(() => {});
             if (found.status === "offsite") return "origin_mismatch";
             return STATUSES.has(found.status) ? found.status : "unknown";
         }
@@ -545,7 +545,7 @@ export async function runPrepare(ctx, deps, policy = PRODUCTION) {
             { host, project: ctx.project, source: ctx.source, harness: ctx.harness },
         );
         const status = STATUSES.has(answer) ? answer : "unknown";
-        // The worker closed the tab when the site asked for nothing more, or left it in front.
+        // The worker closed the tab when the site asked for nothing more, or left it (in front, if the user has a step to do).
         keep = status === "submitted" || status === "manual_required" || status === "unknown";
         return status;
     } finally {
@@ -581,9 +581,10 @@ export async function runWorker(env, ctx, deps, policy = PRODUCTION) {
         if (!matchesPin(step, ctx) || !(step.kind === "identifier" || step.kind === "password")) return "unknown";
         let end = Math.min(Date.now() + timing.flow, deadline);
         let sent = false; // the password step
-        // Anything short of done leaves the tab in front for the user, its content never read.
-        const stop = async (status) => {
-            await tab("Target.activateTarget");
+        // Anything short of done leaves the tab, its content never read. It comes to the front only
+        // for a step the user can do there (handoff), never for a refused or unknown page.
+        const stop = async (status, handoff = true) => {
+            if (handoff) await tab("Target.activateTarget");
             return status || (sent ? "submitted" : "manual_required");
         };
         for (let n = 1; ; n++) {
@@ -599,20 +600,24 @@ export async function runWorker(env, ctx, deps, policy = PRODUCTION) {
                     .then(() => deps.approveCode({ ws: ctx.ws, targetId: ctx.targetId, host, ...pinOf(step), deadline }, request, seconds))
                     .catch(() => "unavailable");
                 end = Math.min(end + (Date.now() - began), deadline);
-                if (status !== "submitted") return stop();
+                if (status !== "submitted") {
+                    // The code is the user's to type, if the page still asks for that very one.
+                    const still = await read().catch(() => null);
+                    return stop(undefined, still !== null && matchesPin(still, pinOf(step)));
+                }
             } else {
                 const values = step.kind === "identifier" ? [user, "", ""] : [user, pass, ""];
                 const result = await callInPage(cdp, sessionId, step.frame, ["step", step.fingerprint, ...values], worlds).catch(() => ({ status: "unknown" }));
                 if (step.kind === "password") user = pass = null;
-                if (result.status !== "submitted") return stop(sent ? "submitted" : STATUSES.has(result.status) ? result.status : "unknown");
+                if (result.status !== "submitted") return stop(sent ? "submitted" : STATUSES.has(result.status) ? result.status : "unknown", result.status === "manual_required");
                 cancelled = result.cancelled === true;
                 if (step.kind === "password") sent = true;
             }
             const next = await settle(read, step, Math.min(end, Date.now() + timing.settle), timing.poll);
             // A GET submission the helper cancelled that changed nothing: the step did not happen.
             if (!next) return stop(cancelled ? "manual_required" : undefined);
-            if (next.status === "offsite") return stop("unknown"); // left the site: nothing more is filled
-            if (next.status !== "ok") return stop(sent ? "submitted" : STATUSES.has(next.status) ? next.status : "unknown");
+            if (next.status === "offsite") return stop("unknown", false); // left the site: nothing more is filled
+            if (next.status !== "ok") return stop(sent ? "submitted" : STATUSES.has(next.status) ? next.status : "unknown", next.status === "manual_required");
             if (next.kind === "done") {
                 if (!sent) return stop("manual_required");
                 await tab("Target.closeTarget");
@@ -661,8 +666,9 @@ function touchId(refs, mode, pin, request, seconds, spawnFn) {
     const env = { HOME: home, PATH: `${home}/.local/bin:/usr/bin:/bin`, ...refs };
     const args = [
         "run",
-        "--agent", `${request.harness} · ${project} (${request.source})`,
-        "--reason", `Sign in to ${request.host} in project Chrome`,
+        // The source first: aac-touchid drops parentheses and cuts this at 40 characters.
+        "--agent", `${request.source} · ${request.harness} · ${project}`,
+        "--reason", `Sign in to ${request.host} in the shared agent Chrome`,
         "--timeout", String(seconds),
         "--", process.execPath, SELF, mode,
     ];

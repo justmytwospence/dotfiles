@@ -54,9 +54,10 @@ reaches all five.
   (`*-mcp` in homelab) must allowlist that redirect URI. Claude Desktop gets remote servers from claude.ai's
   connectors (Settings > Connectors), not from this repo: the homelab servers need a
   pre-registered OAuth client, which no stdio bridge (mcp-proxy, mcp-remote) can use.
-- **Browsers** ("Browsers" below): agents drive the agent Chrome on a Mac (one profile for
-  every project, separate from the personal Chrome) through `agent-shoulder`; `telebrowser` is the NUC's fallback; `chrome_live` is an isolated,
-  temporary Chrome for DevTools work; nothing drives the personal Chrome.
+- **Browsers** ("Browsers" below): agents work without raising a window: `chrome_live`, headless
+  and temporary, for signed-out pages on a Mac; the agent Chrome on a Mac (one profile for every
+  project, separate from the personal Chrome) through `agent-shoulder` for sign-ins and work the
+  user watches; `telebrowser` for autonomous work on the NUC.
 - **Settings the harnesses rewrite**: `~/.claude/settings.json`,
   `~/.codex/hooks.json`, `~/.gemini/antigravity-cli/settings.json`,
   `~/.gemini/config/hooks.json` and `~/.pi/agent/settings.json` are merges of
@@ -170,11 +171,14 @@ of that file alone.
 
 ## Browsers
 
+Autonomous work stays out of sight; a window comes to the front only when the user asked to
+watch, is handed something to review, or has to act in the page.
+
 | Need | Tool |
 |---|---|
-| Click through or check a real page, sign-ins, sites with no API (Mac or NUC agent) | `agent-shoulder` and the `shoulder` skill |
-| Unattended NUC work, or downloads that must land on the NUC | `telebrowser` MCP (NUC only) |
-| DevTools depth (traces, Lighthouse) on pages without a sign-in (Mac agent) | `chrome_live` MCP, `--isolated` |
+| Click through, check or profile a page without a sign-in (Mac agent) | `chrome_live` MCP: `--isolated --headless`, no window |
+| Pages behind a sign-in, or work the user watches (Mac or NUC agent) | `agent-shoulder` and the `shoulder` skill |
+| Autonomous NUC work, or downloads that must land on the NUC | `telebrowser` MCP (NUC only; its own profile, no Touch ID sign-in) |
 | Mockups and pages an agent made | terminal-browser |
 | Just show the user a page | `open -a "Google Chrome" <url>` on a Mac; a `nuc.lan` link from the NUC |
 
@@ -192,27 +196,32 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
   2026-12-17 (`profiles/project-*`, `profiles/repo-*`) are removed by `converge/retired.sh`
   once their Chrome has quit.
 - **Sessions:** `agent-shoulder start` (Mac) starts or reuses the agent Chrome
-  (`--user-data-dir` on its profile, `--remote-debugging-port=0`), then runs
-  `shoulder browser -y -t localhost -tabs new` with `SHOULDER_CHROME_DIR` on that profile,
-  so the session gets one new tab and sees only it and the tabs it opens. Each session gets
-  a window of its own: shoulder opens tabs in the window Chrome used last, so under a lock
-  (`locks/agent.window.lock`) `start` opens a window over CDP (`Target.createTarget` with
-  `newWindow`), lets shoulder open its tab there and closes the placeholder, and a local
-  session's `post open` and `signin` first activate the session's tab (`Target.activateTarget`)
-  so the new tab lands beside it. The window and tab ids are in the session's state; a
-  `stop` closes that window. A NUC session's `open` goes straight to shoulder, so its tabs
-  can land in another window; its window closes when the NUC ends the share. Without a DevTools
-  connection the session falls back to a tab in whichever window, as before. It prints
-  `ready <id> <project>` once shoulder's own state shows the tab, and stops on
-  `agent-shoulder stop <id>`, a signal, the end of the share or the Chrome quitting. The
-  share line (a capability URL) stays in `~/.cache/agent-shoulder/<id>/state.json`
-  (0600, in a 0700 directory); agents call `agent-shoulder get|post <id> <endpoint>`,
-  limited to the browser endpoints and to the project that started the session. Stopping
-  quits that share's shoulder server and removes its state; the agent Chrome keeps
-  running for the next session and for the user.
+  (`--user-data-dir` on its profile, `--remote-debugging-port=0`, `--no-startup-window`: no
+  window of its own), then opens one window over CDP with one blank tab, in the background
+  (`Target.createTarget` with `newWindow`, `background` and `forTab`), and shares exactly that
+  tab. `shoulder browser` cannot do that (`-tabs new` opens a tab in front, `-tabs current`
+  guesses), so the helper runs the pinned binary's server the way its CLI does:
+  `shoulder __serve <dir>` with a `config.json`, then `POST /ctl/browser?tabs=pick&pick=<tab
+  target>` and `POST /ctl/share?transport=localhost` on the private control socket in
+  `~/Library/Caches/shoulder/agent-<id>/`. That is not a public interface: check it on every pin
+  bump. There is no fallback to another tab; a share that fails says so. It prints `ready <id>
+  <project>` once shoulder's own state shows the tab, and stops on `agent-shoulder stop <id>`, a
+  signal, the end of the share or the Chrome quitting. The share line (a capability URL) stays
+  in `~/.cache/agent-shoulder/<id>/state.json` (0600, in a 0700 directory), with the window and
+  page ids; agents call `agent-shoulder get|post <id> <endpoint>`, limited to the browser
+  endpoints and to the project that started the session. However a session ends, it closes the
+  tabs opened from it and its first page, never a page no share includes (a sign-in the user
+  may be in the middle of), and quits its shoulder server; the agent Chrome keeps running for
+  the next session and for the user.
+- **Quiet and watched:** navigating, clicking, reading and screenshots work in a background
+  window. Only `post focus` and `post open?show=1` bring it to the front, for work the user
+  watches. Chrome opens a tab in the window it used last and cannot be told another, so an
+  extra tab first needs its window in front (the helper focuses it, under a lock on that
+  machine) and a plain or `background=1` `open` is refused. Two watched opens at once from a Mac
+  and a NUC agent can still land in each other's window.
 - **NUC:** `agent-shoulder pair` on the NUC records a single-use request (10 minutes) and
   prints `agent-shoulder share <id>` for the user to run on a Mac. The Mac asks the NUC
-  for the project (`resolve`), starts the share like `start`, then opens
+  for the project (`resolve`), starts the share like `start` (in the background too), then opens
   `ssh -T -R <socket>:127.0.0.1:<port> nuc '~/.local/bin/agent-shoulder receive <id>'`
   and sends the share code over stdin. The forwarded socket lives in the request's private
   directory on the NUC; only the agent listener is forwarded, never shoulder's control
@@ -238,7 +247,7 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
   only the host and the harness. The Mac with the browser checks the agent's current tab is
   `https://<host>/...` with no query or fragment, then runs
   `~/.local/libexec/agent-shoulder-login.mjs` under the newest nvm Node with a minimal
-  environment. It opens that page in a fresh tab of the agent Chrome no agent shares, finds
+  environment. It opens that page in a background window of the agent Chrome no agent shares, finds
   the first step (an empty username or email field, or a current password) in the page or a
   same-site frame (same registrable domain; the exact host on shared hosts such as
   `github.io`), pins that document and runs
@@ -249,19 +258,25 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
   values are CDP arguments, never source). Forms post to the same site; a submission that
   would put fields in a URL is cancelled. At a code step it asks once more, for
   `bw://<host>#totp` only, and a child of `aac-touchid` fills the code itself. If the page
-  leaves the site it stops. A tab that asks for nothing more is closed; one that wants a
-  device code, a passkey or a captcha stays in front for the user. The agent gets one status
+  leaves the site it stops, and leaves it in the background. A page that asks for nothing more is
+  closed unseen; one that wants a device code, a passkey or a captcha comes to the front for the
+  user, who finishes there: no second sign-in page is opened. The panel names the source first
+  (`NUC · pi · <project>`), because `aac-touchid` cuts that line at 40 characters. A locked or
+  closed Mac also reads as `not_approved`. The agent gets one status
   (`submitted`, `manual_required`, `not_approved`, `origin_mismatch`, `unavailable`,
   `unknown`); one sign-in at a time per Mac, cancelled when the agent's tab moves, its
   `login` ends or the session stops. The site gets the password and every session shares the
   result; anything running as the same user could still reach the debug endpoint, so this
   keeps secrets out of agents' context, tabs, logs and the NUC, not out of a hostile local
   process.
+- **Where a sign-in is approved:** always on the Mac with the browser, since that is where the
+  cookies must go. `aac` on the NUC asks whichever Mac was used last, but routing a browser login
+  that way would only move the credential, not the sign-in.
 - **Signing in by hand:** `agent-shoulder signin <id> <url>` (Mac) opens an https page (or
-  `http://localhost`) in a new tab of the agent Chrome through its DevTools HTTP endpoint
-  (`PUT /json/new`, then `/json/activate`). No share includes that tab, so the user signs
-  in there with the Bitwarden extension while the agent waits on its own tab for the
-  signed-in page; the cookies reach every agent tab. Nothing is restarted.
+  `http://localhost`) in front, in a new window of the agent Chrome. It is for pages `login`
+  cannot do, instead of `login`, not after it. No share includes that window, so the user signs
+  in there with the Bitwarden extension while the agent waits on its own tab for the signed-in
+  page; the cookies reach every agent tab. Nothing is restarted.
 - **Manual mode:** only for sites that refuse automated browsers (Google):
   `agent-shoulder manual <id>` quits the agent Chrome itself (refusing while another
   session uses it), and reopens it with its tabs and without remote debugging. The next
@@ -281,14 +296,17 @@ a pinned release in `.chezmoidata/macos-tools.json` installed as a chezmoi exter
   `home/lib/test_agent_shoulder_login.mjs` with Node). `bin/smoke-agent-shoulder`
   is live and opt-in: `--binary <download>` before landing a change (local checks with the
   checkout's helper), `--installed` after landing (adds the NUC round trip), and
-  `--login-fixture` with either (the login helper's real prepare and worker against a
-  loopback form, with a fake approval and synthetic values, plus `manual`). It opens real
-  Chrome windows on disposable profiles and removes them.
+  `--login-fixture` with either (bringing windows to the front on purpose, and the login helper's
+  real prepare and worker against a loopback form, with a fake approval and synthetic values,
+  plus `manual`). It opens real Chrome windows on disposable profiles and removes them, and fails
+  when one comes to the front by itself or a blank tab is left over. Switching to that Chrome
+  yourself during a run counts as a failure too.
 - **Pin bump:** take the release's `shoulder_darwin_arm64` and `shoulder_darwin_amd64`
   digests (`gh api repos/boldsoftware/shoulder/releases/tags/<tag> --jq '.assets[]|[.name,.digest]'`),
-  update `shoulder` in `.chezmoidata/macos-tools.json`, check the share line and the
-  agent API against the new release's `guide.go` and `main.go`, run
-  `bin/smoke-agent-shoulder --binary <download>`, then land.
+  update `shoulder` in `.chezmoidata/macos-tools.json`, check the share line, the
+  agent API and the control calls against the new release's `guide.go`, `main.go` (what the CLI
+  writes and posts), `server.go` and `browser.go`, run
+  `bin/smoke-agent-shoulder --binary <download> --login-fixture`, then land.
 
 ## Bitwarden credentials
 

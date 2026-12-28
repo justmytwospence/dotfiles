@@ -11,7 +11,8 @@
                                            approval with synthetic values (never aac-touchid
                                            or the vault), and `manual`, all on the disposable profile
 
-It opens real Chrome windows. Projects are disposable repositories outside ~/Projects; the
+It opens real Chrome windows, in the background: it fails if one comes to the front by itself.
+--login-fixture also brings some to the front on purpose. Projects are disposable repositories outside ~/Projects; the
 agent profile they share is a disposable smoke-<hex> one (AGENT_SHOULDER_PROFILE), never the
 real profiles/agent, removed at the end with the Chrome it started; pages are a loopback
 fixture. Chrome keeps the real HOME: it stalls under a temporary one.
@@ -149,6 +150,39 @@ def read_line(proc, timeout):
         return None
 
 
+def frontmost():
+    """The pid of the app in front."""
+    out = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", 'ObjC.import("AppKit"); '
+                          "$.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier"], capture_output=True, text=True)
+    return int(out.stdout.strip() or 0)
+
+
+class Front:
+    """Every app that was in front while the block ran (and a moment after)."""
+
+    def __enter__(self):
+        self.began, self.done = time.time(), threading.Event()
+        self.seen = [(0.0, frontmost())]  # (seconds, pid), one for each change
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+        self.thread.start()
+        return self
+
+    def watch(self):
+        while not self.done.wait(0.1):
+            pid = frontmost()
+            if pid != self.seen[-1][1]:
+                self.seen.append((round(time.time() - self.began, 1), pid))
+
+    def __exit__(self, *exc):
+        time.sleep(1)
+        self.done.set()
+        self.thread.join()
+
+    def raised(self, pid):
+        """Whether pid came to the front meanwhile (not: was there from the start)."""
+        return any(b == pid for _, b in self.seen[1:])
+
+
 class Smoke:
     def __init__(self, helper, source):
         self.helper = helper
@@ -233,6 +267,19 @@ class Smoke:
             pages = {t["targetId"]: t.get("url") for t in infos if t.get("type") == "page"}
             return [pages[t] for t in self.module.window_pages(cdp, window)]
 
+    def windowed(self):
+        """The URLs of every page in any window of the disposable agent Chrome."""
+        with self.module.devtools(str(PROFILES / SMOKE_PROFILE)) as cdp:
+            infos = cdp.call("Target.getTargets").get("targetInfos") or []
+            return sorted(t.get("url") for t in infos if t.get("type") == "page"
+                          and self.module.window_of(cdp, t["targetId"]) is not None)
+
+    def chrome_pid(self):
+        return self.module.chrome_pid(str(PROFILES / SMOKE_PROFILE))
+
+    def quiet(self, name, front):
+        check(name + " stays in the background", bool(self.chrome_pid()) and not front.raised(self.chrome_pid()), (self.chrome_pid(), front.seen))
+
     def quit_chrome(self):
         """Quit the Chrome this run started on its disposable profile; True once it is gone."""
         profile = PROFILES / SMOKE_PROFILE
@@ -255,7 +302,11 @@ class Smoke:
 
     def local(self):
         a_dir, b_dir = self.repo("a"), self.repo("b")
-        a1, s_a1, p_a = self.start(a_dir)
+        with Front() as front:
+            a1, s_a1, p_a = self.start(a_dir)
+        self.quiet("a cold start", front)
+        check("one page, no leftover", self.windowed() == ["about:blank"], self.windowed())
+        quiet = Front().__enter__()
         a2, s_a2, p_a2 = self.start(a_dir)
         b1, s_b1, p_b = self.start(b_dir)
         check("one project per repository", p_a == p_a2 and p_a != p_b and p_a.startswith("repo-"), (p_a, p_a2, p_b))
@@ -269,6 +320,9 @@ class Smoke:
             rc, page, _ = self.call(cwd, "get", sid, "page")
             others = [o for o in sessions if o != name and "marker-" + o in page]
             check("%s reads its own page" % name, rc == 0 and "marker-" + name in page and not others, page[:200])
+        rc, _, _ = self.call(a_dir, "get", s_a1, "screenshot")
+        check("a background tab still draws", rc == 0)
+        check("one page a session", self.windowed() == [self.fixture + "/" + n for n in ("a1", "a2", "b1")], self.windowed())
         js = '(localStorage.setItem("k", "A"), localStorage.getItem("k"))'
         check("set storage in a1", '"A"' in self.call(a_dir, "post", s_a1, "js", js)[1])
         check("a2 shares a1's storage (same project)", '"A"' in self.call(a_dir, "post", s_a2, "js", 'localStorage.getItem("k")')[1])
@@ -276,13 +330,9 @@ class Smoke:
         windows = {name: self.window(sid) for name, (_, sid) in sessions.items()}
         check("each session has a window of its own", None not in windows.values()
               and len(set(windows.values())) == 3, windows)
-        rc, _, err = self.call(a_dir, "post", s_a1, "open", self.fixture + "/a1-popup")
-        check("a1 opens a tab", rc == 0, err)
-        check("in a1's window, though b1's was opened last",
-              sorted(self.window_urls(windows["a1"])) == sorted([self.fixture + "/a1", self.fixture + "/a1-popup"]),
-              self.window_urls(windows["a1"]))
-        counts = [len(self.state(cwd, sid).get("tabs", [])) for cwd, sid in sessions.values()]
-        check("a tab a1 opened stays a1's", counts == [2, 1, 1], counts)
+        rc, _, err = self.call(a_dir, "post", s_a1, "open?background=1", self.fixture + "/a1-popup")
+        check("an extra tab nobody watches is refused", rc == 1 and "open?show=1" in err, err)
+        check("and not opened", len(self.windowed()) == 3, self.windowed())
         port = self.share_port(s_a1)
         check("stop a1", self.stop(a_dir, s_a1, a1))
         check("a1's window closed with it", self.window_urls(windows["a1"]) == [], self.window_urls(windows["a1"]))
@@ -291,14 +341,20 @@ class Smoke:
         check("a2 survives a1's stop", self.state(a_dir, s_a2).get("shared") is True)
         check("another project cannot use a2", "another project" in self.state(b_dir, s_a2).get("error", ""))
         check("stop a2 and b1", self.stop(a_dir, s_a2, a2) and self.stop(b_dir, s_b1, b1))
+        quiet.__exit__()
+        self.quiet("reuse, navigation and stop", quiet)
+        check("no page left", self.windowed() == [], self.windowed())
         check("quit the agent Chrome", self.quit_chrome())
-        a3, s_a3, _ = self.start(a_dir)
+        with Front() as front:
+            a3, s_a3, _ = self.start(a_dir)
+        self.quiet("a relaunch", front)
+        check("one page after a relaunch", self.windowed() == ["about:blank"], self.windowed())
         self.call(a_dir, "post", s_a3, "navigate", self.fixture + "/a3")
         check("a's storage survives a relaunch", '"A"' in self.call(a_dir, "post", s_a3, "js", 'localStorage.getItem("k")')[1])
         check("stop a3", self.stop(a_dir, s_a3, a3))
 
     def login_fixture(self, login_helper):
-        """The login helper's real prepare and worker against LoginFixture, a fake approval."""
+        """Bringing a window to the front on purpose, then the login helper's real prepare and worker against LoginFixture, a fake approval."""
         sentinel = "synthetic-" + os.urandom(8).hex()
         LoginFixture.sentinel = sentinel
         LoginFixture.posts = []
@@ -310,19 +366,41 @@ class Smoke:
             a1, s_a1, p_a = self.start(a_dir)
             b1, s_b1, _ = self.start(b_dir)
             self.call(a_dir, "post", s_a1, "navigate", base + "/whoami")
+            # Watching: the loaded page, then an extra tab beside it, though b1 was in front last.
+            for name, cwd, sid in (("a1", a_dir, s_a1), ("b1", b_dir, s_b1)):
+                subprocess.run(["/usr/bin/open", "-a", "Finder"], check=True)  # something else in front
+                time.sleep(1)
+                with Front() as front:
+                    rc, _, err = self.call(cwd, "post", sid, "focus?tab=t1")
+                check("focus brings %s to the front" % name, rc == 0 and front.raised(self.chrome_pid()), err or front.seen)
+            rc, _, err = self.call(a_dir, "post", s_a1, "open?show=1", self.fixture + "/a1-watched")
+            check("a watched tab opens in its session's window", rc == 0 and sorted(self.window_urls(self.window(s_a1))) ==
+                  sorted([base + "/whoami", self.fixture + "/a1-watched"]), err or self.window_urls(self.window(s_a1)))
+            self.call(a_dir, "post", s_a1, "close?tab=t2")
+            self.call(a_dir, "post", s_a1, "focus?tab=t1")
             before = self.state(a_dir, s_a1).get("tabs")
             words = (PROFILES / SMOKE_PROFILE / "DevToolsActivePort").read_text().split()
             ws = "ws://127.0.0.1:%s%s" % (words[0], words[1])
             node = subprocess.run(["/bin/sh", "-c", 'ls -d "$HOME"/.nvm/versions/node/v2[4-9]*/bin/node | sort -V | tail -1'],
                                   capture_output=True, text=True).stdout.strip()
-            out = subprocess.run([node, str(LOGIN_HARNESS), str(login_helper), ws, base, sentinel],
-                                 capture_output=True, text=True, timeout=300)
-            check("login harness output carries no credential", sentinel not in out.stdout + out.stderr)
-            try:
-                results = json.loads(out.stdout)
-            except ValueError:
-                check("login harness ran", False, out.stderr[-500:])
-                return
+            results = {}
+            subprocess.run(["/usr/bin/open", "-a", "Finder"], check=True)
+            time.sleep(1)
+            # Sign-ins that need nothing from the user but the approval come first, watched for focus.
+            for pages in (["/login,/login-iframe"], []):
+                with Front() as front:
+                    out = subprocess.run([node, str(LOGIN_HARNESS), str(login_helper), ws, base, sentinel, *pages],
+                                         capture_output=True, text=True, timeout=300)
+                check("login harness output carries no credential", sentinel not in out.stdout + out.stderr)
+                try:
+                    results.update(json.loads(out.stdout))
+                except ValueError:
+                    check("login harness ran", False, out.stderr[-500:])
+                    return
+                if pages:
+                    self.quiet("a sign-in with nothing left to do", front)
+                else:
+                    check("a sign-in that needs the user comes to the front", front.raised(self.chrome_pid()), (self.chrome_pid(), front.seen))
             expected = {"/login": "submitted", "/login-get": "manual_required", "/login-two": "manual_required",
                         "/login-cross": "origin_mismatch", "/login-prefilled": "submitted",
                         "/login-iframe": "submitted", "/login-hidden": "manual_required",
@@ -347,7 +425,10 @@ class Smoke:
             self.call(b_dir, "post", s_b1, "navigate", base + "/whoami")
             check("another project is signed in too", "signed-in" in self.call(b_dir, "get", s_b1, "page")[1])
             # signin: a tab the user signs in in, which no share includes.
+            window = self.window(s_a1)
+            beside = self.window_urls(window)
             rc, out, err = self.call(a_dir, "signin", s_a1, base + "/login")
+            check("in a window of its own", self.window_urls(window) == beside, self.window_urls(window))
             check("signin opens a private tab", rc == 0 and "no agent can see" in out, err)
             pages = json.loads(urllib_get("http://127.0.0.1:%s/json/list" % words[0]))
             check("the signin tab is open", any(p.get("url", "").endswith("/login") for p in pages if p.get("type") == "page"))
@@ -398,6 +479,7 @@ class Smoke:
         sid, project = first[1], first[2]
         self.projects.add(project)
         read_line(pair, 5)
+        front = Front().__enter__()
         share = subprocess.Popen(self.helper + ["share", sid], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, cwd=self.tmp)
         self.procs.append(share)
@@ -409,6 +491,10 @@ class Smoke:
         check("NUC navigates the Mac's tab", rc == 0, err)
         rc, page, _ = self.call(None, "get", sid, "page", remote=remote)
         check("NUC reads the page", "marker-from-nuc" in page, page[:200])
+        front.__exit__()
+        self.quiet("a NUC session", front)
+        window = self.window(sid)
+        check("its window has that page only", self.window_urls(window) == [self.fixture + "/from-nuc"], self.window_urls(window))
         rc, _, err = self.call(None, "get", sid, "state", remote="/tmp")
         check("another NUC project cannot use it", rc == 1 and "another project" in err, err)
         check("NUC stop", self.stop(None, sid, remote=remote))
@@ -418,6 +504,7 @@ class Smoke:
         except subprocess.TimeoutExpired:
             pass
         check("Mac share ends", share.poll() is not None)
+        check("its window closed with it", self.window_urls(window) == [], self.window_urls(window))
         check("NUC pair ends", pair.poll() is not None)
         check("the stopped share is unusable", "error" in self.state(None, sid, remote=remote))
         leftover = subprocess.run(["ssh", "-T", NUC, "test -e ~/.cache/agent-shoulder/%s && echo left" % sid],

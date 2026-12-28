@@ -1,11 +1,11 @@
 ---
 name: shoulder
-description: "Drive the agent Chrome on the user's Mac: one persistent profile shared by every project, separate from their personal Chrome, in which each agent session gets its own tab through shoulder. Use it to click through or check a real page (an app on a dev server, a preview or deployed site, a pull request, a dashboard, a site with no API, a flow behind a sign-in). Reuse existing sign-ins; sign in with the Touch ID helper, or hand the user a private tab with `agent-shoulder signin` and wait for the result yourself. On a Mac run `agent-shoulder start`; on the NUC run `agent-shoulder pair` and ask the user to share from a Mac."
+description: "Drive the agent Chrome on the user's Mac: one persistent profile shared by every project, separate from their personal Chrome, in which each agent session gets a background window of its own. Use it for pages behind a sign-in (a dashboard, a pull request, a site with no API) and for work the user wants to watch; for a signed-out check nobody watches, use chrome-live on a Mac or telebrowser on the NUC. Reuse existing sign-ins; sign in with the Touch ID helper and wait for the result yourself. On a Mac run `agent-shoulder start`; on the NUC run `agent-shoulder pair` and ask the user to share from a Mac."
 ---
 
 # Shoulder
 
-`agent-shoulder` gives this session one new tab in the agent Chrome on a Mac, through
+`agent-shoulder` gives this session one tab in the agent Chrome on a Mac, through
 [shoulder](https://github.com/boldsoftware/shoulder). That Chrome is not the user's: it has
 one profile of its own that every project shares, so whatever the user signed in to there
 once (for any project) is signed in for you too.
@@ -14,9 +14,11 @@ once (for any project) is signed in for you too.
   share it) or another repository, and only calls from that project can use it. Outside git
   the profile is a throwaway, deleted when the session ends. Never sign in to anything in a
   throwaway.
-- **Your window:** each session gets a window of its own in the agent Chrome, with your tab
-  in it; the tabs you open go there too. You see that tab and the tabs and popups you open,
+- **Your window:** each session gets a window of its own in the agent Chrome, in the
+  background, with one tab: yours. You see that tab and the tabs and popups opened from it,
   nothing else. Other sessions share the sign-ins and site storage, not tabs or windows.
+- **Quiet unless watched:** nothing you do brings the window to the front, except `post focus`
+  and `post open?show=1` (below).
 - **Not a sandbox:** this keeps sessions from stepping on each other by accident. It
   does not separate same-project sessions' cookies or storage, and it is not a defense
   against anything running as the same Unix user.
@@ -41,14 +43,30 @@ agent-shoulder pair
 ```
 
 Run it the same way (`ready: "^ready "`). It first prints `pending <id> <project>`: ask the
-user to run `agent-shoulder share <id>` on a Mac within 10 minutes, then wait for `ready`.
+user to run `agent-shoulder share <id>` on the Mac they are at, not on the NUC, within 10
+minutes, then wait for `ready`. If they are away, use telebrowser or wait for them.
 Pages load on that Mac, so `localhost` is the Mac: reach a NUC service as
-`http://nuc.lan:<port>`, never `localhost`. Downloads stay on the Mac.
+`http://nuc.lan:<port>`, never `localhost` (a sign-in needs its https address). Downloads stay
+on the Mac.
 
-Stop with `agent-shoulder stop <id>` (or by stopping the service) when done; the share
-also ends if the user quits that Chrome or presses Ctrl-C in their `share`. Stopping
-ends your access and closes your window with its tabs, so stop only once the user no
-longer needs to see them.
+Stop with `agent-shoulder stop <id>` (or by stopping the service) as soon as you are done;
+the share also ends if the user quits that Chrome or presses Ctrl-C in their `share`. Stopping
+ends your access and closes your tabs, so when the user is looking at them, wait until they no
+longer need to. A private sign-in window stays.
+
+## Quiet or watched
+
+Work quietly by default. "Check this page" is not "show me": report what you found.
+
+- **Start in the tab you have:** `post navigate` it, then read it. Keep using that tab.
+- **Let the user watch** only when they asked to, when you hand them a result to review in the
+  page, or when the page itself needs them. Load the page first, take the current tab's id
+  from `get state`, then bring it to the front once: `post focus?tab=t1`. Do not repeat it for
+  every step.
+- **Another tab for the user to see beside it:** `post open?show=1`. It comes to the front, so
+  a plain `open` is refused.
+- **Two things at once, unwatched:** start a second session.
+- A failed call or screenshot is no reason to bring the window forward.
 
 ## Calls
 
@@ -57,8 +75,8 @@ directory that started it). The body of a `post` comes from stdin. Query values 
 URL-encoded (`text=Sign+in`).
 
 ```sh
-agent-shoulder get <id> page
 printf %s 'https://example.com' | agent-shoulder post <id> navigate
+agent-shoulder get <id> page
 agent-shoulder get <id> screenshot > /tmp/shoulder-screenshot.jpg
 ```
 
@@ -89,9 +107,10 @@ Act (each reply says what happened and where the tab is now):
   element to bring into view.
 - `post js`: an expression, or the body of an async function that returns something; the
   reply is the value as JSON. `a(); b()` returns nothing: write `(a(), b())`.
-- `post open`: opens the body's URL in a new tab of yours (`open?background=1` behind).
-- `post focus?tab=t2` makes your tab current and brings it to the front;
-  `post close?tab=t2` closes a tab you opened.
+- `post focus?tab=t1` makes your tab current and brings its window to the front (watched work).
+- `post open?show=1`: brings your window to the front and opens the body's URL in a new tab
+  there (watched work).
+- `post close?tab=t2` closes a tab opened from yours; your first tab closes with `stop`.
 - `post dialog`: `accept` or `dismiss` an alert, confirm or prompt (`dialog?text=...` fills
   a prompt). While one is open, other calls say so.
 
@@ -104,26 +123,31 @@ about. The user should never have to tell you a sign-in is done or quit anything
 **1. Touch ID first.** Navigate your tab to the site's own login page (`https://<host>/...`,
 no query or fragment), say in chat what you are asking for (`<host>`, `<harness> ·
 <project>`, why), as the agent-access skill requires, then run from the session's
-directory:
+directory. The approval appears on the Mac with the browser, so the user must be at that one:
+if they are away, ask when they will be there instead of sending a request nobody can answer.
 
 ```sh
 agent-shoulder login <id> <host> <harness>     # e.g. agent-shoulder login 3f2a... appleid.apple.com pi
 ```
 
-The Mac with the browser opens that page in a private tab no agent shares, asks the user for
-the Bitwarden login of `<host>` (Touch ID), checks the item belongs to the same site, and
-fills it step by step: email or username, then password, in the page or in a same-site
-frame (Apple's sign-in form, for example). If a one-time code follows and the item has a
-TOTP, it asks once more and fills that too. You never get the credential; it prints one
-status and waits up to five minutes:
+The Mac with the browser opens that page in a private background window no agent shares, asks
+the user for the Bitwarden login of `<host>` (Touch ID), checks the item belongs to the same
+site, and fills it step by step: email or username, then password, in the page or in a
+same-site frame (Apple's sign-in form, for example). If a one-time code follows and the item
+has a TOTP, it asks once more and fills that too. When a step is left for the user (a captcha,
+a passkey, a code sent to a device), that window comes to the front by itself. You never get
+the credential; it prints one status and can take eight minutes, so give the command a timeout
+of 500 seconds:
 
-- `submitted`: the credentials went in once. Read the site again. If it still wants a code
-  sent to a device, a passkey or a captcha, the private tab is in front: tell the user what
-  to do there in one line and wait for the signed-in page yourself (below). Never send the
-  login again.
-- `manual_required`: Google, a passkey-only or unusual form, or a captcha. Go to step 2.
-- `not_approved`: declined, timed out, or no single Bitwarden login for that host. Report
-  it; do not repeat the request or route around the denial.
+- `submitted`: the credentials went in once. Check the site once. If you are not signed in,
+  the user has a step left in the private window: tell them in one line and wait for the
+  signed-in page yourself (below). Never send the login again.
+- `manual_required`: the user finishes in the private window, which is already open in front.
+  Tell them in one line and wait as below. Do not open another sign-in page. For Google it says
+  to use `manual` instead (below).
+- `not_approved`: declined, timed out, the Mac was locked or closed, or no single Bitwarden
+  login for that host. You cannot tell which: report it and ask. Do not repeat the
+  request or route around the denial.
 - `origin_mismatch`: your tab was not the login page of `<host>`, or the vault item is for
   another site. Nothing was filled. Report the mismatch.
 - `unavailable`, or `Login outcome unknown`: check the site before anything else and report
@@ -131,19 +155,7 @@ status and waits up to five minutes:
 
 Only one sign-in runs at a time; moving your tab or stopping the session cancels it.
 
-**2. Hand the user a private tab.** On a Mac:
-
-```sh
-agent-shoulder signin <id> 'https://<host>/login'
-```
-
-It opens the page in front, in a tab of the agent Chrome that no agent sees, where the
-user's Bitwarden extension fills it. Nothing restarts and no share ends. Tell the user in
-one line, for example "The agent Chrome is open on Apple's sign-in; sign in there and I'll
-carry on by myself." From the NUC, ask them to open the page in a new tab (Cmd-T) of the
-agent Chrome instead.
-
-**3. Wait for it yourself.** Do not end your turn asking to be told. Poll your own tab for
+**2. Wait for it yourself.** Do not end your turn asking to be told. Poll your own tab for
 the signed-in page, for up to 10 minutes, then carry on:
 
 ```sh
@@ -156,12 +168,18 @@ done
 Pick the text (or `selector=`/`gone=`) from the site; check once with `get page` when it
 returns. Only after 10 minutes with no sign-in do you stop and ask.
 
+**A page `login` cannot do at all** (no password form, for one): instead of `login`, never after
+it, open it for the user on a Mac with `agent-shoulder signin <id> 'https://<host>/login'`. It
+opens in front, in a private window no agent sees, where the user's Bitwarden extension fills
+it; tell them in one line and wait the same way. From the NUC, ask them to open the page in a
+new tab (Cmd-T) of the agent Chrome instead.
+
 **Google only: manual mode.** Google refuses automated browsers even for a hand sign-in.
 Hand off `agent-shoulder manual <id>` to the user on that Mac: it quits the agent Chrome
 itself and reopens it with its tabs but without automation (it refuses while other agent
 sessions use it). Your share ends; once the user has signed in, `start` a new session, which
-restores automation by itself (after five minutes, or at once if the user quit that Chrome).
-If Google still refuses, stop: use an API with OAuth, never a workaround.
+restores automation by itself (after five minutes, or at once if the user quit that Chrome). A
+NUC session needs a new `pair` and `share` too. If Google still refuses, stop: use an API with OAuth, never a workaround.
 
 Never drive the extension, read fields after autofill, type passwords or codes with
 `post type` or `post js`, inspect the private tab, ask for secrets in chat, fetch them with
@@ -187,5 +205,6 @@ Never drive the extension, read fields after autofill, type passwords or codes w
   start again in a few minutes. Never ask the user to quit Chrome.
 - `the NUC refused` / `this pair request expired`: run `pair` again for a new id.
 - `no such session (stopped?)`: the share ended; start or pair again.
+- `shoulder could not share the session tab`: report it; the pinned shoulder may have changed.
 - When no Mac can share (the user is away), the work must run unattended, or files must
   land on the NUC, use `telebrowser` on the NUC instead (load its skill).

@@ -5,11 +5,12 @@
 // A form is sent whatever its method; one that nothing handles and that would navigate with GET
 // is cancelled by the helper (status manual_required, no request, nothing in any URL).
 //
-//   node bin/smoke-agent-shoulder-login.mjs <helper.mjs> <browser ws> <fixture base> <sentinel>
+//   node bin/smoke-agent-shoulder-login.mjs <helper.mjs> <browser ws> <fixture base> <sentinel> [page,...]
 //
+// With pages, only those (and neither of the last two checks below).
 // Prints one JSON object: each fixture page's status, plus what production policy says about
 // the plain-HTTP fixture (it must refuse it).
-const [helperPath, ws, base, sentinel] = process.argv.slice(2);
+const [helperPath, ws, base, sentinel, only] = process.argv.slice(2);
 const helper = await import(helperPath);
 const port = new URL(base).port;
 const TEST = { scheme: "http:", port, checkHost: false };
@@ -27,8 +28,12 @@ async function signIn(path, uri = base + "/") {
 }
 
 const results = {};
-for (const path of ["/login", "/login-get", "/login-two", "/login-cross", "/login-prefilled", "/login-iframe", "/login-hidden", "/login-mfa"]) {
+for (const path of only ? only.split(",") : ["/login-get", "/login-two", "/login-cross", "/login-prefilled", "/login-hidden", "/login-mfa"]) {
     results[path] = await signIn(path).catch((e) => "threw " + (e.status || e.message));
+}
+if (only) {
+    process.stdout.write(JSON.stringify(results) + "\n");
+    process.exit(0);
 }
 // A vault item for another origin (here localhost, not 127.0.0.1) is refused before filling.
 results.wrongItem = await signIn("/login", `http://localhost:${port}/`).catch((e) => "threw " + (e.status || e.message));
