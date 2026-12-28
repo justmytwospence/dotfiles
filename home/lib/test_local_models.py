@@ -221,8 +221,12 @@ class RenderedModels(unittest.TestCase):
         self.assertTrue(expected <= set(settings["enabledModels"]))
         selectors = settings["_enabledModelFamilies"]
         self.assertEqual(selectors["version"], 1)
-        self.assertEqual([x["provider"] for x in selectors["families"]], ["openai"] * 3 + ["google-ai-ultra"] * 4)
-        for spec, family in zip(selectors["families"][3:], ("carbon", "neon", "hydrogen", "flash-lite")):
+        self.assertEqual([x["provider"] for x in selectors["families"]], ["openai"] * 3 + ["google-ai-ultra"] * 4 + ["anthropic"] * 3)
+        for spec, family in zip(selectors["families"][7:], ("fable", "sonnet", "opus")):
+            self.assertIsNotNone(re.fullmatch(spec["pattern"], "claude-" + family + "-5-6"))
+            self.assertIsNotNone(re.fullmatch(spec["pattern"], "claude-" + family + "-6"))
+            self.assertIsNone(re.fullmatch(spec["pattern"], "claude-" + family + "-4-5-20251101"))
+        for spec, family in zip(selectors["families"][3:7], ("carbon", "neon", "hydrogen", "flash-lite")):
             self.assertIsNotNone(re.fullmatch(spec["pattern"], "gemini-4-" + family))
             self.assertIsNone(re.fullmatch(spec["pattern"], "gemini-" + family + "-latest"))
         for spec, family in zip(selectors["families"], ("astra", "terra", "sol")):

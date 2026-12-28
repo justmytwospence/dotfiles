@@ -126,6 +126,15 @@ class PiFamilies(unittest.TestCase):
         self.assertIn("../local", merged["packages"])
         self.assertNotIn("_enabledModelFamilies", merged)
 
+    def test_anthropic_dash_versions_advance(self):
+        entries = [{"id": x, "provider": "anthropic"} for x in
+                   ("claude-opus-5-6", "claude-opus-5-10", "claude-opus-4-5-20251101",
+                    "claude-sonnet-6", "claude-fable-5-1")]
+        out, notes = self.resolve(registry={"anthropic": entries})
+        self.assertEqual(notes, [])
+        self.assertEqual([x for x in out if x.startswith("anthropic/")],
+                         ["anthropic/claude-fable-5-2", "anthropic/claude-sonnet-6", "anthropic/claude-opus-5-10"])
+
     def test_retired_google_entries_and_advancing_openai_models(self):
         old = ["google/antigravity-gemini-4-" + name for name in ("carbon", "hydrogen", "neon")]
         current = {"enabledModels": old + ["openai/gpt-7-sol"],

@@ -271,13 +271,15 @@ def pi_bash():
 
 
 def model_family_version(model_id, pattern):
-    """Return the numeric version of a full family match, ignoring trailing zeroes."""
+    """Return the numeric version of a full family match, ignoring trailing zeroes.
+
+    Versions separate their parts with dots (gpt-6.2) or dashes (claude-opus-5-6)."""
     if not isinstance(model_id, str):
         return None
     match = pattern.fullmatch(model_id) if hasattr(pattern, "fullmatch") else re.fullmatch(pattern, model_id)
-    if not match or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", match.group("version") or ""):
+    if not match or not re.fullmatch(r"[0-9]+(?:[.-][0-9]+)*", match.group("version") or ""):
         return None
-    parts = tuple(int(part) for part in match.group("version").split("."))
+    parts = tuple(int(part) for part in re.split(r"[.-]", match.group("version")))
     while len(parts) > 1 and parts[-1] == 0:
         parts = parts[:-1]
     return parts

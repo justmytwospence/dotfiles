@@ -77,6 +77,18 @@
       {
         "provider": "google-ai-ultra",
         "pattern": "gemini-(?P<version>[0-9]+(?:\\.[0-9]+)*)-flash-lite"
+      },
+      {
+        "provider": "anthropic",
+        "pattern": "claude-fable-(?P<version>[0-9]+(?:-[0-9]{1,2})?)"
+      },
+      {
+        "provider": "anthropic",
+        "pattern": "claude-sonnet-(?P<version>[0-9]+(?:-[0-9]{1,2})?)"
+      },
+      {
+        "provider": "anthropic",
+        "pattern": "claude-opus-(?P<version>[0-9]+(?:-[0-9]{1,2})?)"
       }
     ]
   }
