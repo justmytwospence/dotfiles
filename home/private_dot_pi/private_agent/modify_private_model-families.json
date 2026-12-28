@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+# ~/.pi/agent/model-families.json: pi-model-families' /families writes this file (confirmed and
+# ignored families, seen discoveries, hybrid on/off). model-families.managed.json defines the
+# managed hybrids by id; everything else, and a hybrid switched off with /families, stays.
+# Rules: lib/agent_settings.py.
+import os, sys
+sys.dont_write_bytecode = True  # no __pycache__ in the source tree
+os.environ["CHEZMOI_SOURCE_DIR"] = os.environ.get("CHEZMOI_SOURCE_DIR") or os.popen("chezmoi source-path").read().strip()
+sys.path.insert(0, os.path.join(os.environ["CHEZMOI_SOURCE_DIR"], "lib"))
+import agent_settings as a  # noqa: E402
+
+a.run_json("private_dot_pi/private_agent/model-families.managed.json", a.merge_model_families)

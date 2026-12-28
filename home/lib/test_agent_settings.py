@@ -272,6 +272,26 @@ class PiConfigFiles(unittest.TestCase):
                 self.assertRegex(source, r"^npm:@?[^@]+@\d+\.\d+\.\d+$", source)
         self.assertIn("**/*.managed.json", (ROOT / ".chezmoiignore").read_text())
 
+    def test_model_families_keep_live_state_and_manage_hybrids(self):
+        managed = json.loads((AGENT / "model-families.managed.json").read_text())
+        self.assertEqual(a.merge_model_families({}, managed), managed)
+        live = {"version": 1, "seen": {"muse-code": ["image"]}, "routes": {"openai": {"ignore": ["luna"]}},
+                "hybrids": [{"id": "astra-opus", "enabled": False, "members": []},
+                            {"id": "mine", "members": [{"route": "openai", "family": "sol", "tiers": ["strong"]}]}]}
+        merged = a.merge_model_families(copy.deepcopy(live), managed)
+        self.assertEqual(merged["seen"], live["seen"])
+        self.assertEqual(merged["routes"], live["routes"])
+        self.assertEqual([h["id"] for h in merged["hybrids"]], ["astra-opus", "mine"])
+        self.assertFalse(merged["hybrids"][0]["enabled"])
+        self.assertEqual(merged["hybrids"][0]["members"], managed["hybrids"][0]["members"])
+        self.assertEqual(a.merge_model_families(copy.deepcopy(merged), managed), merged)
+
+    def test_waterfall_starts_on_the_managed_hybrid(self):
+        managed = json.loads((AGENT / "model-waterfall.managed.json").read_text())
+        families = json.loads((AGENT / "model-families.managed.json").read_text())
+        self.assertEqual(managed["order"][0], "hybrid:" + families["hybrids"][0]["id"])
+        self.assertEqual(a.deep_merge({"order": ["openai"], "other": 1}, managed), {"order": managed["order"], "other": 1})
+
     def test_plan_defaults_do_not_seed_google_scouts(self):
         config = json.loads((AGENT / "pi-plan-mode.managed.json").read_text())
         scouts = config["scoutModelMap"]

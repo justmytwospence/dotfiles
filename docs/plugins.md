@@ -40,6 +40,11 @@ and prices come from [OpenAI's model documentation](https://developers.openai.co
 not a subscription endpoint test. Future catalog releases still advance the family
 slot automatically on convergence; the explicit entry does not pin the selector.
 
+New sessions start on the Astra-Opus hybrid family on every host: `model-families.managed.json`
+defines the `astra-opus` hybrid (Astra premium, Opus strong, Sonnet balanced and fast) and
+`model-waterfall.managed.json` puts `hybrid:astra-opus` first in the waterfall order, ahead of
+Anthropic, OpenAI and Google AI Ultra. `/families hybrids` can still switch it off on one machine.
+
 ## Pins
 
 Dotfiles holds pins, not plugin implementations. Chezmoi deploys standalone

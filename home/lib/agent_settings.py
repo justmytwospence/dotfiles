@@ -73,6 +73,26 @@ def seed_defaults(live, managed):
     return out
 
 
+def merge_model_families(live, managed):
+    """~/.pi/agent/model-families.json: managed hybrids replace live ones with the same id, keeping
+    a live `enabled` (the /families toggle); other hybrids, routes and seen discoveries stay."""
+    out = dict(live)
+    out["version"] = managed.get("version", 1)
+    hybrids = [h for h in live.get("hybrids", []) if isinstance(h, dict)] if isinstance(live.get("hybrids"), list) else []
+    for hybrid in managed.get("hybrids", []):
+        index = next((i for i, h in enumerate(hybrids) if h.get("id") == hybrid["id"]), None)
+        entry = dict(hybrid)
+        if index is None:
+            hybrids.append(entry)
+            continue
+        if isinstance(hybrids[index].get("enabled"), bool):
+            entry["enabled"] = hybrids[index]["enabled"]
+        hybrids[index] = entry
+    if hybrids:
+        out["hybrids"] = hybrids
+    return out
+
+
 def _normal(command):
     command = command.replace(HOME, "$HOME").replace("${HOME}", "$HOME")
     return " ".join(command.replace("'", " ").replace('"', " ").split())

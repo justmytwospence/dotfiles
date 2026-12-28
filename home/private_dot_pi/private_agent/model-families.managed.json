@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hybrids": [
+    {
+      "id": "astra-opus",
+      "name": "Astra-Opus",
+      "members": [
+        { "route": "openai", "family": "astra", "tiers": ["premium"] },
+        { "route": "anthropic", "family": "opus", "tiers": ["strong"] },
+        { "route": "anthropic", "family": "sonnet", "tiers": ["balanced", "fast"] }
+      ]
+    }
+  ]
+}
