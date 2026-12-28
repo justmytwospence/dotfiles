@@ -134,6 +134,9 @@ class PiFamilies(unittest.TestCase):
         self.assertEqual(notes, [])
         self.assertEqual([x for x in out if x.startswith("anthropic/")],
                          ["anthropic/claude-fable-5-2", "anthropic/claude-sonnet-6", "anthropic/claude-opus-5-10"])
+        merged = a.merge_pi_settings({"defaultModel": "claude-opus-5-5"}, self.managed, registry={"anthropic": entries})
+        self.assertEqual(merged["defaultModel"], "claude-opus-5-10")
+        self.assertEqual(a.pi_default_model(self.managed, self.base), self.managed["defaultModel"])
 
     def test_retired_google_entries_and_advancing_openai_models(self):
         old = ["google/antigravity-gemini-4-" + name for name in ("carbon", "hydrogen", "neon")]

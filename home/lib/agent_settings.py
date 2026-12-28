@@ -385,6 +385,16 @@ def _pi_diagnostics(diagnostics):
         print("pi models: " + message, file=sys.stderr)
 
 
+def pi_default_model(managed, selected):
+    """The managed default model, advanced with its enabled family slot when it names one."""
+    provider, model = managed.get("defaultProvider"), managed.get("defaultModel")
+    baseline = managed.get("enabledModels") or []
+    if not isinstance(provider, str) or not isinstance(model, str) or provider + "/" + model not in baseline:
+        return model
+    chosen = selected[baseline.index(provider + "/" + model)]
+    return chosen.split("/", 1)[1] if chosen.startswith(provider + "/") else model
+
+
 def converge_pi_enabled_models(settings_path, managed_path, registry_path):
     import stat
     import tempfile
@@ -398,9 +408,12 @@ def converge_pi_enabled_models(settings_path, managed_path, registry_path):
     registry, diagnostics = load_pi_models_store(registry_path)
     selected, notes = resolve_pi_enabled_models(managed["enabledModels"], live.get("enabledModels"), managed["_enabledModelFamilies"], registry)
     _pi_diagnostics(diagnostics + notes)
-    if live.get("enabledModels") == selected:
+    default = pi_default_model(managed, selected)
+    if live.get("enabledModels") == selected and live.get("defaultModel", default) == default:
         return False
     live["enabledModels"] = selected
+    if "defaultModel" in managed:
+        live["defaultModel"] = default
     directory = os.path.dirname(settings_path) or "."
     fd, temp = tempfile.mkstemp(prefix=".pi-models-", dir=directory)
     try:
@@ -424,6 +437,8 @@ def merge_pi_settings(live, managed, bash=None, *, registry=None):
         merged["enabledModels"], diagnostics = resolve_pi_enabled_models(
             managed.get("enabledModels"), live.get("enabledModels"), managed["_enabledModelFamilies"], registry)
         _pi_diagnostics(diagnostics)
+        if "defaultModel" in managed:
+            merged["defaultModel"] = pi_default_model(managed, merged["enabledModels"])
     if "packages" in managed:
         extra = [p for p in live.get("packages", []) if _local_package(p) and p not in managed["packages"]]
         merged["packages"] = list(managed["packages"]) + extra

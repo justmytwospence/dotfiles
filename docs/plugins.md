@@ -22,8 +22,8 @@ component's lockfile dependencies, then root `npm run check`. Documentation:
 The private managed settings select exact OpenAI Astra, Terra and Sol, Google Gemini and Anthropic Fable, Sonnet and Opus IDs (Anthropic versions use dashes, `claude-opus-5-6`). During
 settings merge and the after-21 `pi-models` provisioner, the newest numeric version
 of each family in Pi's local `models-store.json` replaces its baseline slot. Only
-physical chat entries on the configured provider qualify. Other favorites and the
-Anthropic `defaultModel` are unchanged. `bin/converge pi-models` recomputes the slots by
+physical chat entries on the configured provider qualify. A `defaultModel` that names a
+family's baseline slot follows that slot; other favorites are unchanged. `bin/converge pi-models` recomputes the slots by
 hand; reload Pi or start a new session to consume them. Existing sessions are not
 forced to switch.
 
