@@ -3,11 +3,14 @@
        Linux (nuc, agentbox-box): the apt part of .chezmoidata/linux.json, plus the
        NodeSource repository on the NUC (and nodejs moved to its major). Release binaries are externals
        (.chezmoiexternal.toml.tmpl); npm/uv tools and installers are the converge script's.
+       A NUC on NixOS (/etc/os-release) renders nothing: homelab's NixOS config owns its
+       system packages.
        Reruns when its rendered text (the apt list, NodeSource major) changes;
        `bin/converge bootstrap` reruns it by hand. Install-only and guarded: a host that
        has everything runs no sudo and prints nothing. */ -}}
 {{- $mac := hasPrefix "mac-" .host -}}
 {{- $linux := has .host (list "nuc" "agentbox-box") -}}
+{{- $nixosNuc := and (eq .host "nuc") (eq (dig "osRelease" "id" "" .chezmoi) "nixos") -}}
 {{- if $mac -}}
 #!/bin/bash
 set -euo pipefail
@@ -21,7 +24,7 @@ fi
 if [[ ! -x /opt/homebrew/bin/brew && ! -x /usr/local/bin/brew ]]; then
     /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 fi
-{{- else if $linux -}}
+{{- else if and $linux (not $nixosNuc) -}}
 {{- $apt := concat .linux.apt.common (get .linux.apt .host | default (list)) }}
 {{- $nodesource := eq .host "nuc" -}}
 #!/bin/bash

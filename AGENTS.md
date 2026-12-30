@@ -76,7 +76,7 @@ Provisioning is one chezmoi `run_onchange_` script per concern in `.chezmoiscrip
 
 | Script (`run_onchange_{before,after}_NN-<name>.sh.tmpl`) | Job | Reruns when |
 |---|---|---|
-| `before_00-bootstrap` | Mac Xcode CLT and Homebrew; Linux NodeSource (NUC) and the apt list (sudo only when something is missing) | its rendered text (the apt list, node major) changes |
+| `before_00-bootstrap` | Mac Xcode CLT and Homebrew; Linux NodeSource (NUC) and the apt list (sudo only when something is missing); nothing on a NixOS NUC | its rendered text (the apt list, node major) changes |
 | `before_05-mac-uv` | bootstrap and verify Astral's signed standalone uv on Macs; self-updates remain user-owned | Mac uv data or script changes |
 | `00-retired` | ensure-absent steps for what this repo retired, including the Mac uv retirement and gated Syncthing formula retirement | `retired.sh` or its helpers change |
 | `05-login-shell` | zsh as login shell, Rust default toolchain | its text changes |
@@ -138,7 +138,7 @@ It performs, in order: lock, fast-forward to `origin/main` when possible, `bin/c
 
 Verify the commit on both hosts with `git -C ~/Projects/dotfiles log -1 --oneline`. Check `chezmoi verify --exclude scripts` (or scoped changed targets), inspect residual `chezmoi status`, and check actual deployed files/programs. Classify drift rather than treating any nonzero exit as success.
 
-- **NUC:** Debian, host `nuc`, using `~/.local/bin/chezmoi`; its herdr server is the default session, the only one. A Mac Brewfile change is not a NUC installation; the NUC follows `.chezmoidata/linux.json`. An apt-list change needs sudo, so `update --no-tty` stops at the bootstrap script: rerun `chezmoi apply` in an interactive ssh session.
+- **NUC:** Debian, host `nuc`, using `~/.local/bin/chezmoi`; its herdr server is the default session, the only one. A Mac Brewfile change is not a NUC installation; the NUC follows `.chezmoidata/linux.json`. An apt-list change needs sudo, so `update --no-tty` stops at the bootstrap script: rerun `chezmoi apply` in an interactive ssh session. That apt part is Debian only: on a NUC whose `/etc/os-release` says `nixos` (the planned migration, Debian staying the fallback) the bootstrap script renders nothing and homelab's NixOS configuration owns system packages; the user tools still follow `linux.json`.
 - **Other Mac (`mac-pro` or `mac-air`):** out of reach from here and never remote-managed. It picks up whatever is pushed at its next `chezmoi update`, so do not list it as pending, remind me to update it, or end with a step for it. Mention it only when that update alone will not work there (a manual step or a known failure on that host).
 - **AgentBox boxes (`agentbox-box`):** not synced remotely; each reapplies `origin/main` on startup through its repository's `agentbox.yaml` task. See `docs/agentbox.md`.
 

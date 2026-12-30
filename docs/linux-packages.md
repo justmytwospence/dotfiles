@@ -6,7 +6,7 @@ NUC's server stack (Docker, networking, services) stays in `~/Projects/homelab`.
 
 | Section | Installed by | When |
 |---|---|---|
-| `apt.common`, `apt.<host>` | `home/.chezmoiscripts/run_onchange_before_00-bootstrap.sh.tmpl` (sudo) | when the list changes; acts when a package is missing |
+| `apt.common`, `apt.<host>` | `home/.chezmoiscripts/run_onchange_before_00-bootstrap.sh.tmpl` (sudo; not on a NixOS NUC) | when the list changes; acts when a package is missing |
 | `node.major` (in `home/.chezmoidata/node.json`, shared with the Macs) | same script: the NodeSource repository, NUC only, and an installed `nodejs` of another major is upgraded to it | when the major changes |
 | `releases` | `home/.chezmoiexternal.toml.tmpl`: pinned, checksummed externals in `~/.local/bin` | every apply (a no-op when the file matches) |
 | `uv`, `npm`, `pnpm`, `installers` | `11-linux-tools` provisioning script | when the manifest changes; acts when an executable is missing |
@@ -78,6 +78,12 @@ installed at `/usr/bin/git` as a fallback.
 An apt change needs a sudo password. `chezmoi update --no-tty` (the remote sync) then
 stops at the bootstrap script with the list to install; run `chezmoi apply` in an interactive ssh
 session once. Everything else needs no sudo.
+
+On NixOS none of this applies: the bootstrap script renders nothing on a NUC whose
+`/etc/os-release` says `nixos`, so `apt.common`, `apt.nuc` and the NodeSource repository are
+unused there and homelab's NixOS configuration declares the system packages. The release
+binaries and the `uv`, `npm`, `pnpm` and `installers` lists apply as before, and a Debian NUC
+(the migration's fallback) and boxes are unchanged.
 
 ## Not covered
 

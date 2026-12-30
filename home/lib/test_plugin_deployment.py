@@ -2073,7 +2073,8 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
     def nuc_bootstrap(self, installed):
         """The NUC's bootstrap with apt, sudo and the network mocked; returns the sudo calls."""
         self.configure("nuc")
-        script = self.render(".chezmoiscripts/run_onchange_before_00-bootstrap.sh.tmpl")
+        script = self.render(".chezmoiscripts/run_onchange_before_00-bootstrap.sh.tmpl",
+                             {"chezmoi": {"osRelease": {"id": "debian"}}})
         log = self.home / "sudo.log"
         log.unlink(missing_ok=True)
         setup = (
@@ -2185,7 +2186,9 @@ pnpm() { echo "pnpm $*" >>"$HOME/calls"; }"""
             self.configure(host)
             for name in sorted(set(self.SCRIPT_HOSTS)):
                 with self.subTest(host=host, script=name):
-                    rendered = self.render(self.script_path(name))
+                    # This matrix models the Debian NUC; test_nuc_bootstrap covers NixOS.
+                    override = {"chezmoi": {"osRelease": {"id": "debian"}}} if host == "nuc" and name == "bootstrap" else None
+                    rendered = self.render(self.script_path(name), override)
                     if host in self.SCRIPT_HOSTS[name]:
                         self.assertTrue(rendered.startswith("#!/bin/bash\n"), rendered[:40])
                         self.assertEqual("converge: failed:" in rendered, name != "bootstrap")
